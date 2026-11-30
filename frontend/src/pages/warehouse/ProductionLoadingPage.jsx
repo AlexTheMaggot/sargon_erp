@@ -22,13 +22,13 @@ export function ChemicalMixerReagentsPage(props) {
 
 export function ProductionLoadingPage({ onLogout, onTargetChange, target, token, user }) {
   const config = productionLoadingConfig[target]
-  const mixerMode = Boolean(config.reagent)
+  const chemicalMode = Boolean(config.reagent)
   const bentoniteMode = target === bentoniteLoadingTarget
-  const equipmentMode = bentoniteMode || mixerMode
-  const { warehouses, materials, production_balances, mixers = [], filter_name: filterName, documents, error, isSubmitting, submit, cancel } = useProductionLoading(token, target, 'loadings', { includeHistory: !equipmentMode })
+  const equipmentMode = bentoniteMode || chemicalMode
+  const { warehouses, materials, production_balances, mixers = [], documents, error, isSubmitting, submit, cancel } = useProductionLoading(token, target, 'loadings', { includeHistory: !equipmentMode })
   const materialLabel = config.reagent || (bentoniteMode ? 'Бентонит' : '')
   const materialName = (item) => item.name === materialLabel ? t(materialLabel) : item.name
-  const title = t(mixerMode ? chemicalMixerReagents.title : config.title)
+  const title = t(chemicalMode ? chemicalMixerReagents.title : config.title)
   const [form, setForm] = useState(newForm)
   const [success, setSuccess] = useState('')
   const [cancelTarget, setCancelTarget] = useState(null)
@@ -37,8 +37,8 @@ export function ProductionLoadingPage({ onLogout, onTargetChange, target, token,
   const canCreate = user?.is_admin || user?.access?.[config.moduleCode]?.includes('create')
   const available = materials.filter((material) => material.warehouse_id === Number(form.source_warehouse_id))
   const activeMixer = mixers.find((mixer) => mixer.id === Number(form.mixer_id || (mixers.length === 1 ? mixers[0].id : '')))
-  const selectedReagent = mixerMode && available.find((material) => material.item.id === Number(form.lines[0].item_id))
-  const noReagentStock = mixerMode && (!selectedReagent || Number(selectedReagent.quantity) <= 0)
+  const selectedReagent = equipmentMode && available.find((material) => material.item.id === Number(form.lines[0].item_id))
+  const noReagentStock = equipmentMode && (!selectedReagent || Number(selectedReagent.quantity) <= 0)
   const controls = useListControls(documents, (document) => [
     document.number, document.source_warehouse?.name, document.purpose, t(document.status_label),
     ...document.lines.map((line) => line.item.name),
@@ -50,14 +50,14 @@ export function ProductionLoadingPage({ onLogout, onTargetChange, target, token,
 
   async function handleSubmit(event) {
     event.preventDefault()
-    if (!canCreate || submitting.current || (bentoniteMode && !filterName) || (mixerMode && (!activeMixer || noReagentStock))) return
+    if (!canCreate || submitting.current || (equipmentMode && (!activeMixer || noReagentStock))) return
     requestKey.current ||= globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`
     submitting.current = true
     setSuccess('')
     try {
       const result = await submit({
         source_warehouse_id: Number(form.source_warehouse_id), idempotency_key: requestKey.current,
-        ...(mixerMode ? { mixer_id: activeMixer.id } : {}),
+        ...(equipmentMode ? { mixer_id: activeMixer.id } : {}),
         ...(!equipmentMode ? { purpose: form.purpose } : {}),
         lines: form.lines.map((line) => ({ ...line, item_id: Number(line.item_id) })),
       })
@@ -74,25 +74,23 @@ export function ProductionLoadingPage({ onLogout, onTargetChange, target, token,
   return (
     <DashboardShell title={title} onLogout={onLogout} user={user}>
       <section className="page-title access-page-title">
-        {!mixerMode && <p className="auth-eyebrow">{t('Материалы в производство')}</p>}
+        {!chemicalMode && <p className="auth-eyebrow">{t('Материалы в производство')}</p>}
         <h1>{title}</h1>
-        <p>{t(mixerMode ? 'Кислоту и бентонит оформляют отдельно. Загрузка не меняет объём масла в миксере.' : bentoniteMode ? 'Загрузка списывает бентонит со склада. В фильтре остаток не рассчитывается.' : 'При проведении материалы сразу покидают склад. Готовая продукция этой операцией не создаётся.')}</p>
+        <p>{t(chemicalMode ? 'Кислоту и бентонит оформляют отдельно. Загрузка не меняет объём масла в миксере.' : bentoniteMode ? 'Бентонит списывается со склада на выбранный песочный миксер. Остаток масла не меняется.' : 'При проведении материалы сразу покидают склад. Готовая продукция этой операцией не создаётся.')}</p>
       </section>
-      {mixerMode && <div className="access-grid"><div className="production-mode-options" role="group" aria-label={t('Вид реагента')}>
+      {chemicalMode && <div className="access-grid"><div className="production-mode-options" role="group" aria-label={t('Вид реагента')}>
         {chemicalMixerReagents.targets.map((option) => <button key={option} className={option === target ? '' : 'secondary-button'} aria-pressed={option === target} disabled={isSubmitting} type="button" onClick={() => onTargetChange(option)}>{t(productionLoadingConfig[option].reagent)}</button>)}
       </div></div>}
       {error && <p className="access-error" role="alert">{t(error)}</p>}
       {success && <p className="production-loading-success" role="status">{t(success)}</p>}
       {canCreate && <section className="access-grid"><article className="access-card">
-        <h3>{t(mixerMode ? config.title : 'Новая загрузка')}</h3>
-        {bentoniteMode && (filterName
-          ? <p>{t('Оборудование')}: {t(filterName)}</p>
-          : <p className="empty-state">{t('Настройте активный финишный фильтр.')}</p>)}
+        <h3>{t(chemicalMode ? config.title : 'Новая загрузка')}</h3>
+        {bentoniteMode && !mixers.length && <p className="empty-state">{t('Нет активных песочных миксеров.')}</p>}
         {!warehouses.length && <p className="empty-state">{t('Сначала назначьте материалам производственное назначение и постоянные склады в настройках номенклатуры.')}</p>}
         <form className="crud-form" onSubmit={handleSubmit}>
-          <fieldset className="production-loading-fields" disabled={isSubmitting || !warehouses.length || (bentoniteMode && !filterName) || (mixerMode && !mixers.length)}>
-            {mixerMode && <select aria-label={t('Химический миксер')} required value={activeMixer?.id ?? ''} onChange={(event) => setForm({ ...form, mixer_id: event.target.value })}>
-              <option value="">{t('Выберите активный химический миксер.')}</option>
+          <fieldset className="production-loading-fields" disabled={isSubmitting || !warehouses.length || (equipmentMode && !mixers.length)}>
+            {equipmentMode && <select aria-label={t(bentoniteMode ? 'Песочный миксер' : 'Химический миксер')} required value={activeMixer?.id ?? ''} onChange={(event) => setForm({ ...form, mixer_id: event.target.value })}>
+              <option value="">{t(bentoniteMode ? 'Выберите песочный миксер' : 'Выберите активный химический миксер.')}</option>
               {mixers.map((mixer) => <option key={mixer.id} value={mixer.id}>{t(mixer.name)}</option>)}
             </select>}
             <label>

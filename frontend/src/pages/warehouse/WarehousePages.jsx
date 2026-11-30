@@ -120,6 +120,7 @@ function WarehouseDocumentPage({ documentType, onLogout, token, user }) {
     document.destination_warehouse?.name,
     document.supplier?.company_name,
     document.purpose,
+    document.production_equipment_name,
   ].join(' '))
   const [form, setForm] = useState(emptyDocument(documentType))
   const [isOpen, setIsOpen] = useState(false)
@@ -169,6 +170,7 @@ function WarehouseDocumentPage({ documentType, onLogout, token, user }) {
                   <span>{formatDate(document.document_date)} · {document.source_warehouse?.name || document.supplier?.company_name || t('Инвентаризация')}{document.destination_warehouse ? ` → ${document.destination_warehouse.name}` : ''}</span>
                   <span>{document.lines.map((line) => `${line.item.name}: ${line.quantity} ${t(line.item.unit.symbol)}`).join('; ')}</span>
                   {document.purpose && <span>{t('Назначение: ')}{document.production_target && document.purpose === document.production_target_label ? t(document.production_target_label) : document.purpose}</span>}
+                  {document.production_equipment_name && <span>{t('Оборудование')}: {t(document.production_equipment_name)}</span>}
                 </div>
                 <div className="warehouse-document-actions">
                   <span className={`status-pill ${STATUS_CLASS[document.status] || 'neutral'}`}>{t(document.status_label)}</span>

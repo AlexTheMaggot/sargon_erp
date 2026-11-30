@@ -14,7 +14,7 @@ from .models import (
 BASE_API = '/api/warehouse/production-loadings/'
 ACID_API = f'{BASE_API}chemical_acid/'
 MIXER_BENTONITE_API = f'{BASE_API}chemical_bentonite/'
-FILTER_BENTONITE_API = f'{BASE_API}bentonite_filter/'
+SAND_BENTONITE_API = f'{BASE_API}bentonite_mixer/'
 ITEMS_API = '/api/warehouse/settings/items/'
 
 
@@ -95,11 +95,14 @@ class ChemicalReagentTests(TestCase):
         self.assertEqual(self.client.delete(f'/api/processing/containers/{self.mixer.pk}/', **self.admin_headers).status_code, 400)
 
     def test_bentonite_uses_one_balance_and_separate_histories(self):
+        sand_mixer = ProductionContainer.objects.create(
+            kind='finishing_mixer', number=91, system_code='chemical-reagents-sand', capacity_liters=100,
+        )
         self.assertEqual(self.post(MIXER_BENTONITE_API, self.load_payload(self.bentonite, '20')).status_code, 201)
-        self.assertEqual(self.post(FILTER_BENTONITE_API, self.load_payload(self.bentonite, '30')).status_code, 201)
+        self.assertEqual(self.post(SAND_BENTONITE_API, self.load_payload(self.bentonite, '30', mixer_id=sand_mixer.pk)).status_code, 201)
         self.bentonite_balance.refresh_from_db()
         self.assertEqual(self.bentonite_balance.quantity, 50)
-        for path in (MIXER_BENTONITE_API, FILTER_BENTONITE_API):
+        for path in (MIXER_BENTONITE_API, SAND_BENTONITE_API):
             self.assertEqual(len(self.client.get(path, **self.headers).json()['items']), 1)
             self.assertEqual(self.client.get(path + 'reference-data/', **self.headers).json()['materials'][0]['quantity'], '50.00')
         self.assertEqual(self.client.get(ACID_API, **self.headers).json()['items'], [])

@@ -1,15 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { apiRequest } from '../../api/client'
 import { DashboardShell } from '../../components/Layout/DashboardShell'
-import { chemicalMixerDischarges, mixerDischargeTypes } from '../../constants/chemicalMixerDischarges'
 import { formatNumber, t } from '../../i18n/core'
 import { createIdempotencyKey, formatDateTime } from './processingFormat'
 import './OilFinishingPage.css'
 
-const endpoint = `/api${chemicalMixerDischarges.path}/`
-
-export function ChemicalMixerDischargesPage({ onLogout, token, user }) {
-  const [type, setType] = useState('water')
+export function MixerDischargesPage({ config, onLogout, token, user }) {
+  const endpoint = `/api${config.path}/`
+  const [type, setType] = useState(() => Object.keys(config.types)[0])
   const [mixers, setMixers] = useState(null)
   const [selectedMixerId, setSelectedMixerId] = useState('')
   const [quantity, setQuantity] = useState('')
@@ -21,10 +19,10 @@ export function ChemicalMixerDischargesPage({ onLogout, token, user }) {
   const requestKey = useRef(null)
   const options = mixers || []
   const mixerId = selectedMixerId || (options.length === 1 ? String(options[0].id) : '')
-  const canCreate = user?.is_admin || user?.access?.[chemicalMixerDischarges.moduleCode]?.includes('create')
+  const canCreate = user?.is_admin || user?.access?.[config.moduleCode]?.includes('create')
   const canSubmit = Boolean(mixerId && Number.isFinite(Number(quantity)) && Number(quantity) > 0)
-  const amountLabel = `${t('Количество')}, ${t(mixerDischargeTypes[type].unit)}`
-  const title = t(chemicalMixerDischarges.label)
+  const amountLabel = `${t('Количество')}, ${t(config.types[type].unit)}`
+  const title = t(config.label)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -32,7 +30,7 @@ export function ChemicalMixerDischargesPage({ onLogout, token, user }) {
       .then((data) => { if (!controller.signal.aborted) setMixers(data.mixers) })
       .catch((failure) => { if (!controller.signal.aborted) setReferenceError(failure.message) })
     return () => controller.abort()
-  }, [token])
+  }, [endpoint, token])
 
   function clearFeedback() {
     requestKey.current = null
@@ -81,23 +79,23 @@ export function ChemicalMixerDischargesPage({ onLogout, token, user }) {
       {(referenceError || error) && <p className="access-error" role="alert">{t(referenceError || error)}</p>}
       <section className="access-grid">
         <article className="access-card">
-          <div className="production-mode-options" role="group" aria-label={t('Вид выгрузки')}>
-            {Object.entries(mixerDischargeTypes).map(([code, config]) => (
+          {Object.keys(config.types).length > 1 && <div className="production-mode-options" role="group" aria-label={t('Вид выгрузки')}>
+            {Object.entries(config.types).map(([code, discharge]) => (
               <button
                 key={code} type="button" className={code === type ? undefined : 'secondary-button'}
                 aria-pressed={code === type} disabled={submitting} onClick={() => switchType(code)}
-              >{t(config.label)}</button>
+              >{t(discharge.label)}</button>
             ))}
-          </div>
+          </div>}
           {!mixers && !referenceError && <p className="empty-state">{t('Загрузка…')}</p>}
-          {mixers && !options.length && <p className="empty-state">{t('Нет активных химических миксеров.')}</p>}
+          {mixers && !options.length && <p className="empty-state">{t(config.noMixers)}</p>}
           {canCreate && <form className="crud-form" onSubmit={submit}>
             <fieldset className="oil-finishing-fields" disabled={submitting || !options.length}>
               <select
-                aria-label={t('Химический миксер')} required value={mixerId}
+                aria-label={t(config.mixerLabel)} required value={mixerId}
                 onChange={(event) => { setSelectedMixerId(event.target.value); clearFeedback() }}
               >
-                <option value="">{t('Выберите химический миксер')}</option>
+                <option value="">{t(config.chooseMixer)}</option>
                 {options.map((mixer) => <option key={mixer.id} value={mixer.id}>{t(mixer.name)}</option>)}
               </select>
               <input
@@ -114,7 +112,7 @@ export function ChemicalMixerDischargesPage({ onLogout, token, user }) {
           </form>}
           {saved && <div className="production-loading-success" role="status">
             <strong>{t('Выгрузка записана')}</strong>
-            <div>{t(saved.mixer_name)} · {t(mixerDischargeTypes[saved.discharge_type].label)} · {formatNumber(saved.quantity, { maximumFractionDigits: 3 })} {t(saved.quantity_unit)} · {formatDateTime(saved.created_at)}</div>
+            <div>{t(saved.mixer_name)} · {t(config.types[saved.discharge_type].label)} · {formatNumber(saved.quantity, { maximumFractionDigits: 3 })} {t(saved.quantity_unit)} · {formatDateTime(saved.created_at)}</div>
           </div>}
         </article>
       </section>

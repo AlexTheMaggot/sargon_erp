@@ -27,6 +27,7 @@ class ShiftSupervisorTests(TestCase):
             'raw-diesel-tank-loading', 'raw-spindle-tank-loading', 'finishing-mixer-loading',
             'nigrol-loading', 'reactor-receivers',
             'bentonite-loading', 'chemical-mixer-reagents', 'chemical-mixer-discharges', 'finished-product-loading',
+            'sand-mixer-discharges', 'sand-mixer-diesel-drain',
             'canister-loading', 'cap-loading', 'canister-output', 'cap-output',
         }
         operations.update(MANUFACTURING_STEPS)
@@ -47,11 +48,12 @@ class ShiftSupervisorTests(TestCase):
             '/api/processing/receiving-tanks/', '/api/processing/preheating-boilers/',
             '/api/processing/chemical-mixers/',
             '/api/processing/chemical-mixer-discharges/',
+            '/api/processing/sand-mixer-discharges/',
             '/api/processing/workshops/', '/api/processing/raw-diesel-tanks/', '/api/processing/raw-spindle-tanks/',
             '/api/processing/nigrol-tanks/',
             '/api/processing/receiver-runs/',
-            '/api/warehouse/production-loadings/bentonite_filter/reference-data/',
-            '/api/warehouse/production-loadings/bentonite_filter/',
+            '/api/warehouse/production-loadings/bentonite_mixer/reference-data/',
+            '/api/warehouse/production-loadings/bentonite_mixer/',
             *(f'/api/processing/oil-containers/{path}/' for path in OIL_CONTAINER_PATHS),
             *(f'/api/processing/oil-movements/{step}/' for step in OIL_FINISHING_STEPS),
             *(f'/api/oil-production/operations/{step}/' for step in MANUFACTURING_STEPS),
@@ -61,11 +63,12 @@ class ShiftSupervisorTests(TestCase):
         for path in (
             '/api/processing/movements/tank-to-boiler/',
             '/api/processing/chemical-mixer-discharges/',
+            '/api/processing/sand-mixer-discharges/',
             '/api/processing/movements/boiler-to-workshop/',
             '/api/processing/movements/workshop-to-raw-diesel-tank/', '/api/processing/movements/workshop-to-raw-spindle-tank/',
             '/api/processing/movements/workshop-to-nigrol-tank/',
             '/api/processing/receiver-runs/',
-            '/api/warehouse/production-loadings/bentonite_filter/',
+            '/api/warehouse/production-loadings/bentonite_mixer/',
             *(f'/api/processing/oil-movements/{step}/' for step in OIL_FINISHING_STEPS),
             *(f'/api/oil-production/operations/{step}/' for step in MANUFACTURING_STEPS),
         ):

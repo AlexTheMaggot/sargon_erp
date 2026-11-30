@@ -132,7 +132,7 @@ const FLOW_NODES = {
     statusTone: 'running',
     throughput: '9 500 л/ч',
     currentFlow: '7 050 л',
-    description: 'Смешивание сырой солярки или веретенки перед фильтрацией.',
+    description: 'Обработка солярки или веретенки. При обработке веретенки солярку можно слить напрямую в бак готовой солярки.',
     metrics: [
       ['В обработке', '7 050 л'],
       ['Время цикла', '28 мин'],
@@ -144,7 +144,7 @@ const FLOW_NODES = {
     shortName: 'Ф',
     stage: 'Контрольная фильтрация',
     statusTone: 'ready',
-    description: 'Масло проходит из песочного миксера в готовый бак. Фильтр не хранит масло; бентонит учитывается только по загрузкам.',
+    description: 'Масло проходит из песочного миксера в готовый бак. Фильтр не хранит масло.',
   },
   finishedSpindleTank: {
     name: 'Бак готовой веретенки',
@@ -169,7 +169,7 @@ const FLOW_NODES = {
     statusTone: 'finished',
     throughput: '8 000 л/ч',
     currentFlow: '24 700 л',
-    description: 'Хранение готовой солярки после полного цикла очистки.',
+    description: 'Принимает солярку через финишный фильтр или напрямую из песочного миксера при обработке веретенки.',
     metrics: [
       ['Текущий объем', '24 700 л'],
       ['Вместимость', '35 000 л'],
@@ -638,21 +638,23 @@ function buildRecyclingEquipmentNodes(nodes, summary) {
     node.metrics = node.metrics.map(([label, value]) => [label === t('Активных баков') ? t('Активных ёмкостей') : label, value])
     if (products.length) node.metrics.push([t('Продукт'), products.map((product) => t(product === 'diesel' ? 'Солярка' : 'Веретенка')).join(', ')])
     node.metrics.push(...items.map((item) => [t(item.name), formatLiveVolume(item.current_volume_liters)]))
+    if (kind === 'finishing_mixer') {
+      node.metrics.push(...items.map((item) => [
+        `${t('Последняя загрузка бентонита')} · ${t(item.name)}`,
+        item.last_bentonite_kg != null
+          ? `${Number(item.last_bentonite_kg).toLocaleString(getLocale())} ${t('кг')} · ${formatLiveDateTime(item.last_bentonite_at)}`
+          : t('Загрузок пока нет.'),
+      ]))
+    }
     result[nodeId] = node
   }
   const filter = summary.finishing_filter
-  const lastBentonite = filter?.last_bentonite_kg != null
-    ? `${Number(filter.last_bentonite_kg).toLocaleString(getLocale())} ${t('кг')}`
-    : t('Загрузок пока нет.')
   result.filter = {
     ...nodes.filter,
     name: filter?.name ? t(filter.name) : nodes.filter.name,
     status: t(filter?.name ? 'Проточный фильтр' : 'Не настроен'),
-    currentFlow: lastBentonite,
-    metrics: [
-      [t('Последняя загрузка бентонита'), lastBentonite],
-      [t('Дата загрузки'), formatLiveDateTime(filter?.last_bentonite_at)],
-    ],
+    currentFlow: filter?.name ? t('Без накопления') : '—',
+    metrics: [],
     isLive: true,
   }
   return result

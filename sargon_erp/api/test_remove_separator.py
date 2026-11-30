@@ -13,7 +13,8 @@ class RemoveSeparatorMigrationTests(TransactionTestCase):
 
     def tearDown(self):
         self.model('ProductionContainer').objects.filter(kind='chemical_mixer').update(current_volume_liters=0)
-        MigrationExecutor(connection).migrate([('api', '0059_chemical_mixer_reagents')])
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
         super().tearDown()
 
     def model(self, name):

@@ -12,7 +12,7 @@ function volume(value) {
 
 export function OilFinishingPage({ onLogout, step, token, user }) {
   const config = oilFinishingForms[step]
-  const { fieldPrompts } = config
+  const { directDiesel, fieldPrompts, viaFilter } = config
   const [form, setForm] = useState(emptyOilFinishingForm)
   const [success, setSuccess] = useState(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -20,17 +20,23 @@ export function OilFinishingPage({ onLogout, step, token, user }) {
   const requestKey = useRef(null)
   const { sources, destinations, filterName, lineProduct, error, submit } = useOilFinishing(token, step)
   const canCreate = user?.is_admin || user?.access?.[step]?.includes('create')
-  const source = sources.find((item) => String(item.id) === form.source_id)
-  const availableSources = sources.filter((item) => item.is_active && Number(item.current_volume_liters) > 0)
+  const availableSources = sources.filter((item) => (
+    item.is_active && Number(item.current_volume_liters) > 0 && (!directDiesel || item.oil_product === 'spindle')
+  ))
+  const source = availableSources.find((item) => String(item.id) === form.source_id)
+  const outputProduct = directDiesel ? 'diesel' : source?.oil_product
   const availableDestinations = destinations.filter((item) => item.is_active && item.can_receive && (
-    !source?.oil_product || !item.oil_product || source.oil_product === item.oil_product
+    !outputProduct || !item.oil_product || outputProduct === item.oil_product
   ))
   const destination = availableDestinations.find((item) => String(item.id) === form.destination_id)
   const amount = Number(form.volume_liters)
-  const exceedsSource = source && amount > Number(source.current_volume_liters)
+  const exceedsSource = !directDiesel && source && amount > Number(source.current_volume_liters)
   const exceedsDestination = destination && amount > Number(destination.free_volume_liters)
-  const otherProductOnLine = source?.oil_product && lineProduct && source.oil_product !== lineProduct
-  const canSubmit = source?.is_active && destination && Number.isFinite(amount) && amount > 0 && !exceedsSource && !exceedsDestination && !otherProductOnLine && (!config.viaFilter || filterName)
+  const otherProductOnLine = !directDiesel && source?.oil_product && lineProduct && source.oil_product !== lineProduct
+  const canSubmit = source && destination && Number.isFinite(amount) && amount > 0 && !exceedsSource && !exceedsDestination && !otherProductOnLine && (!viaFilter || filterName)
+  const sourceVolume = Number(source?.current_volume_liters)
+  const remaining = viaFilter ? 0 : directDiesel ? sourceVolume : sourceVolume - amount
+  const finishingOutlet = viaFilter || directDiesel
 
   function updateForm(field, value) {
     requestKey.current = null
@@ -40,7 +46,7 @@ export function OilFinishingPage({ onLogout, step, token, user }) {
 
   async function handleSubmit(event) {
     event.preventDefault()
-    if (pending.current || !canSubmit) return
+    if (!canCreate || pending.current || !canSubmit) return
     pending.current = true
     setIsSubmitting(true)
     requestKey.current ||= globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`
@@ -64,15 +70,17 @@ export function OilFinishingPage({ onLogout, step, token, user }) {
 
   return <DashboardShell title={t(config.title)} onLogout={onLogout} user={user}>
     <section className="page-title access-page-title">
-      {!config.viaFilter && <p className="auth-eyebrow">{t('Переработка отработанного масла')}</p>}
+      {!finishingOutlet && <p className="auth-eyebrow">{t('Переработка отработанного масла')}</p>}
       <h1>{t(config.title)}</h1>
-      <p>{t('Движение по общей линии очистки. Солярка и веретенка проходят её по очереди, без смешивания.')}</p>
+      <p>{t(viaFilter ? 'В бак поступит указанный объём. Остаток песочного миксера обнулится полностью.'
+        : directDiesel ? 'Солярка поступит в бак мимо фильтра. Остаток веретенки в миксере не изменится.'
+          : 'Движение по общей линии очистки. Солярка и веретенка проходят её по очереди, без смешивания.')}</p>
     </section>
     {error && <p className="access-error" role="alert">{t(error)}</p>}
     {canCreate && <section className="boiler-loading-layout">
       <article className="access-card">
         <h3>{t('Новое движение')}</h3>
-        {config.viaFilter && (filterName
+        {viaFilter && (filterName
           ? <p>{t('Через фильтр')}: {t(filterName)}</p>
           : <p className="empty-state">{t('Настройте активный финишный фильтр.')}</p>)}
         <form className="crud-form" onSubmit={handleSubmit}>
@@ -94,7 +102,7 @@ export function OilFinishingPage({ onLogout, step, token, user }) {
             {exceedsSource && <p className="access-error">{t('В источнике недостаточно продукта.')}</p>}
             {exceedsDestination && <p className="access-error">{t('Объём превышает свободную вместимость получателя.')}</p>}
             {otherProductOnLine && <p className="access-error">{t('Общая линия занята другим продуктом. Сначала полностью освободите линию.')}</p>}
-            {!availableSources.length && <p className="empty-state">{t('Нет активных источников с доступным продуктом.')}</p>}
+            {!availableSources.length && <p className="empty-state">{t(directDiesel ? 'Нет активных песочных миксеров с веретенкой.' : 'Нет активных источников с доступным продуктом.')}</p>}
             {!availableDestinations.length && <p className="empty-state">{t('Нет подходящих активных получателей со свободным местом.')}</p>}
             <div className="form-actions"><button disabled={!canSubmit} type="submit">{isSubmitting ? t('Выполняется...') : t('Подтвердить движение')}</button></div>
           </fieldset>
@@ -103,13 +111,13 @@ export function OilFinishingPage({ onLogout, step, token, user }) {
       <aside className="boiler-loading-summary">
         <article className="access-card">
           <h3>{t('Предварительный баланс')}</h3>
-          <p>{t('Продукт')}: {t(source?.oil_product === 'diesel' ? 'Солярка' : source?.oil_product === 'spindle' ? 'Веретенка' : 'Не выбран')}</p>
-          <p>{t('Останется в источнике')}: {source && canSubmit ? volume(Number(source.current_volume_liters) - amount) : '—'}</p>
+          <p>{t('Продукт')}: {t(outputProduct === 'diesel' ? 'Солярка' : outputProduct === 'spindle' ? 'Веретенка' : 'Не выбран')}</p>
+          <p>{t('Останется в источнике')}: {canSubmit ? volume(remaining) : '—'}</p>
           <p>{t('Будет у получателя')}: {destination && canSubmit ? volume(Number(destination.current_volume_liters) + amount) : '—'}</p>
         </article>
-        {config.viaFilter && successCard}
+        {finishingOutlet && successCard}
       </aside>
     </section>}
-    {!config.viaFilter && success && <section className="access-grid">{successCard}</section>}
+    {!finishingOutlet && success && <section className="access-grid">{successCard}</section>}
   </DashboardShell>
 }

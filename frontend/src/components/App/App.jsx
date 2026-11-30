@@ -14,8 +14,8 @@ import { BoilerLoadingPage, ChemicalMixersPage, NigrolTanksPage, PreheatingBoile
 import { workshopTankTransfers } from '../../constants/workshopTankTransfers'
 import { receiverModule, receiverPath } from '../../constants/reactorReceivers'
 import { ReactorReceiversPage } from '../../pages/processing/ReactorReceiversPage'
-import { ChemicalMixerDischargesPage } from '../../pages/processing/ChemicalMixerDischargesPage'
-import { chemicalMixerDischarges } from '../../constants/chemicalMixerDischarges'
+import { MixerDischargesPage } from '../../pages/processing/MixerDischargesPage'
+import { chemicalMixerDischarges, sandMixerDischarges } from '../../constants/mixerDischarges'
 import { WarehouseCategoriesPage, WarehouseInventoryPage, WarehouseIssuesPage, WarehouseItemsPage, WarehouseOverviewPage, WarehouseReceiptsPage, WarehousesPage, WarehouseTransfersPage, WarehouseUnitsPage } from '../../pages/warehouse/WarehousePages'
 import { ChemicalMixerReagentsPage, ProductionLoadingPage } from '../../pages/warehouse/ProductionLoadingPage'
 import { bentoniteLoadingPath, bentoniteLoadingTarget, chemicalMixerReagents, productionLoadingConfig } from '../../constants/productionLoading'
@@ -173,7 +173,7 @@ function AppRoutes({ onLogin, onLogout, token, user }) {
       <Route path="/production/canister-loading" element={<ProtectedRoute moduleCode="canister-loading" token={token} user={user}><ProductionLoadingPage key="canisters" target="canisters" onLogout={onLogout} token={token} user={user} /></ProtectedRoute>} />
       <Route path={bentoniteLoadingPath} element={<ProtectedRoute moduleCode={productionLoadingConfig[bentoniteLoadingTarget].moduleCode} token={token} user={user}><ProductionLoadingPage key={bentoniteLoadingTarget} target={bentoniteLoadingTarget} onLogout={onLogout} token={token} user={user} /></ProtectedRoute>} />
       <Route path={chemicalMixerReagents.path} element={<ProtectedRoute moduleCode={chemicalMixerReagents.moduleCode} token={token} user={user}><ChemicalMixerReagentsPage onLogout={onLogout} token={token} user={user} /></ProtectedRoute>} />
-      <Route path={chemicalMixerDischarges.path} element={<ProtectedRoute moduleCode={chemicalMixerDischarges.moduleCode} token={token} user={user}><ChemicalMixerDischargesPage onLogout={onLogout} token={token} user={user} /></ProtectedRoute>} />
+      {[chemicalMixerDischarges, sandMixerDischarges].map((config) => <Route key={config.moduleCode} path={config.path} element={<ProtectedRoute moduleCode={config.moduleCode} token={token} user={user}><MixerDischargesPage key={config.moduleCode} config={config} onLogout={onLogout} token={token} user={user} /></ProtectedRoute>} />)}
       <Route path="/production/canister-output" element={<ProtectedRoute moduleCode="canister-output" token={token} user={user}><ProductionOutputPage key="canister-output" target="canisters" onLogout={onLogout} token={token} user={user} /></ProtectedRoute>} />
       <Route path="/production/cap-output" element={<ProtectedRoute moduleCode="cap-output" token={token} user={user}><ProductionOutputPage key="cap-output" target="caps" onLogout={onLogout} token={token} user={user} /></ProtectedRoute>} />
       <Route path="/production/cap-loading" element={<ProtectedRoute moduleCode="cap-loading" token={token} user={user}><ProductionLoadingPage key="caps" target="caps" onLogout={onLogout} token={token} user={user} /></ProtectedRoute>} />

@@ -39,17 +39,22 @@ class OilProcessingFixture:
                                 data=json.dumps({'reason': 'Тест отмены'}), content_type='application/json',
                                 HTTP_AUTHORIZATION=f'Bearer {self.token}')
 
-    def chain(self, product, volume='100'):
+    def load_sand_mixer(self, product, volume='100'):
         result = []
         for step, source, destination in (
             ('chemical-mixer-loading', f'raw_{product}_tank', 'chemical_mixer'),
             ('finishing-mixer-loading', 'chemical_mixer', 'finishing_mixer'),
-            ('finished-product-loading', 'finishing_mixer', f'finished_{product}_tank'),
         ):
             response = self.post(step, source, destination, volume)
             self.assertEqual(response.status_code, 201, response.content)
             result.append(response.json())
         return result
+
+    def chain(self, product, volume='100'):
+        result = self.load_sand_mixer(product, volume)
+        response = self.post('finished-product-loading', 'finishing_mixer', f'finished_{product}_tank', volume)
+        self.assertEqual(response.status_code, 201, response.content)
+        return [*result, response.json()]
 
 
 class OilProcessingTests(OilProcessingFixture, TestCase):
@@ -122,6 +127,113 @@ class OilProcessingTests(OilProcessingFixture, TestCase):
         response = self.post('finished-product-loading', 'finishing_mixer', 'finished_spindle_tank')
         self.assertEqual(response.status_code, 400)
         self.assertEqual(MaterialMovement.objects.count(), 2)
+
+    def test_direct_diesel_and_final_filter_outlets_update_independent_balances(self):
+        self.load_sand_mixer('spindle', '190')
+        filtration = self.containers['finishing_filter']
+        filtration.is_active = False
+        filtration.save(update_fields=['is_active'])
+        key = 'direct-before-filtration'
+        direct = self.post('sand-mixer-diesel-drain', 'finishing_mixer', 'finished_diesel_tank', '80', key=key)
+        self.assertEqual(direct.status_code, 201, direct.content)
+        self.assertEqual(direct.json()['oil_product'], 'diesel')
+        self.assertEqual(direct.json()['via_filter'], '')
+        self.assertEqual(direct.json()['source_volume_before'], '190.000')
+        self.assertEqual(direct.json()['source_volume_after'], '190.000')
+        overview = self.client.get('/api/dashboard/overview/', HTTP_AUTHORIZATION=f'Bearer {self.token}').json()['oil_finishing']
+        self.assertEqual(overview['finished_diesel_tank']['items'][0]['last_loading_at'], direct.json()['moved_at'])
+        self.assertEqual(overview['finishing_mixer']['items'][0]['current_volume_liters'], '190.000')
+        self.assertEqual(overview['finishing_mixer']['items'][0]['oil_product'], 'spindle')
+        filtration.is_active = True
+        filtration.save(update_fields=['is_active'])
+        filtered = self.post('finished-product-loading', 'finishing_mixer', 'finished_spindle_tank', '120')
+        self.assertEqual(filtered.status_code, 201, filtered.content)
+        self.assertEqual(filtered.json()['via_filter'], filtration.display_name)
+        self.assertEqual(filtered.json()['source_volume_before'], '190.000')
+        self.assertEqual(filtered.json()['source_volume_after'], '0.000')
+        for kind, expected in (('finishing_mixer', 0), ('finished_diesel_tank', 80), ('finished_spindle_tank', 120)):
+            self.containers[kind].refresh_from_db()
+            self.assertEqual(self.containers[kind].current_volume_liters, expected)
+        self.assertEqual(self.containers['finishing_mixer'].oil_product, '')
+        self.assertEqual(self.post('sand-mixer-diesel-drain', 'finishing_mixer', 'finished_diesel_tank').status_code, 400)
+        replay = self.post('sand-mixer-diesel-drain', 'finishing_mixer', 'finished_diesel_tank', '80', key=key)
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay.json(), direct.json())
+
+    def test_direct_diesel_rejects_wrong_equipment_and_overflow_but_not_source_volume(self):
+        self.load_sand_mixer('diesel')
+        self.assertEqual(self.post('sand-mixer-diesel-drain', 'finishing_mixer', 'finished_diesel_tank').status_code, 400)
+        filtered = self.post('finished-product-loading', 'finishing_mixer', 'finished_diesel_tank', '60')
+        self.assertEqual(filtered.status_code, 201)
+        self.containers['finishing_mixer'].refresh_from_db()
+        self.assertEqual(self.containers['finishing_mixer'].current_volume_liters, 0)
+        self.load_sand_mixer('spindle')
+        for source, destination, volume in (
+            ('finishing_mixer', 'finished_spindle_tank', '10'),
+            ('chemical_mixer', 'finished_diesel_tank', '10'),
+            ('finishing_mixer', 'finished_diesel_tank', '941'),
+        ):
+            self.assertEqual(self.post('sand-mixer-diesel-drain', source, destination, volume).status_code, 400)
+        tank = self.containers['finished_diesel_tank']
+        tank.refresh_from_db()
+        self.assertEqual(tank.current_volume_liters, 60)
+        self.assertEqual(self.post('sand-mixer-diesel-drain', 'finishing_mixer', 'finished_diesel_tank', '101').status_code, 201)
+
+    def test_partial_filter_output_compensation_restores_entire_previous_balance(self):
+        loading = self.load_sand_mixer('spindle', '190')[-1]
+        direct = self.post('sand-mixer-diesel-drain', 'finishing_mixer', 'finished_diesel_tank', '20').json()
+        self.assertEqual(self.compensate(loading['id']).status_code, 400)
+        filtered = self.post('finished-product-loading', 'finishing_mixer', 'finished_spindle_tank', '120').json()
+        restored = self.compensate(filtered['id'])
+        self.assertEqual(restored.status_code, 201, restored.content)
+        self.assertEqual(restored.json()['destination_volume_after'], '190.000')
+        reversed_direct = self.compensate(direct['id'])
+        self.assertEqual(reversed_direct.status_code, 201)
+        self.assertEqual(reversed_direct.json()['destination_volume_after'], '190.000')
+        for kind, expected in (('finishing_mixer', 190), ('finished_diesel_tank', 0), ('finished_spindle_tank', 0)):
+            self.containers[kind].refresh_from_db()
+            self.assertEqual(self.containers[kind].current_volume_liters, expected)
+        self.assertEqual(self.containers['finishing_mixer'].oil_product, 'spindle')
+        self.assertEqual(self.compensate(loading['id']).status_code, 201)
+
+    def test_cannot_restore_older_filtered_discharge_over_later_cycle(self):
+        older = self.chain('spindle')[-1]
+        self.chain('spindle')
+        self.assertEqual(self.compensate(older['id']).status_code, 400)
+        self.containers['finished_spindle_tank'].refresh_from_db()
+        self.assertEqual(self.containers['finished_spindle_tank'].current_volume_liters, 200)
+
+    def test_legacy_filtered_partial_movement_keeps_its_compensation_delta(self):
+        self.load_sand_mixer('spindle', '50')
+        mixer = self.containers['finishing_mixer']
+        tank = self.containers['finished_spindle_tank']
+        ProductionContainer.objects.filter(pk=tank.pk).update(current_volume_liters=75)
+        historical = MaterialMovement.objects.create(
+            movement_number='LEGACY-PARTIAL-FILTRATION', movement_type=MaterialMovement.TYPE_MIXER_TO_FINISHED_TANK,
+            source_container=mixer, destination_container=tank, via_filter=self.containers['finishing_filter'],
+            oil_product='spindle', volume_liters=75, source_volume_before=125, source_volume_after=50,
+            destination_volume_before=0, destination_volume_after=75,
+        )
+        self.assertEqual(self.compensate(historical.pk).status_code, 201)
+        mixer.refresh_from_db()
+        tank.refresh_from_db()
+        self.assertEqual((mixer.current_volume_liters, tank.current_volume_liters), (125, 0))
+
+    def test_direct_diesel_permission_does_not_grant_filtered_outlet(self):
+        self.load_sand_mixer('spindle')
+        operator = get_user_model().objects.create_user('oil-direct-only')
+        group = AccessGroup.objects.create(name='Oil direct only')
+        UserProfile.objects.filter(user=operator).update(group=group)
+        access = GroupModuleAccess.objects.create(group=group, module=Module.objects.get(code='sand-mixer-diesel-drain'))
+        access.permissions.add(Permission.objects.get(code='view'))
+        token = create_access_token(operator)
+        headers = {'HTTP_AUTHORIZATION': f'Bearer {token}'}
+        for resource in ('finishing-mixers', 'finished-diesel-tanks'):
+            self.assertEqual(self.client.get(f'/api/processing/oil-containers/{resource}/', **headers).status_code, 200)
+        self.assertEqual(self.post('sand-mixer-diesel-drain', 'finishing_mixer', 'finished_diesel_tank', token=token).status_code, 403)
+        access.permissions.add(Permission.objects.get(code='create'))
+        self.assertEqual(self.post('sand-mixer-diesel-drain', 'finishing_mixer', 'finished_diesel_tank', token=token).status_code, 201)
+        self.assertEqual(self.post('finished-product-loading', 'finishing_mixer', 'finished_spindle_tank', token=token).status_code, 403)
 
     def test_compensations_reverse_chain_and_preserve_history(self):
         movements = self.chain('diesel')
@@ -286,3 +398,14 @@ class ConcurrentOilProcessingTests(OilProcessingFixture, TransactionTestCase):
         ]), [201, 400])
         self.containers['raw_diesel_tank'].refresh_from_db()
         self.assertEqual(self.containers['raw_diesel_tank'].current_volume_liters, 25)
+
+    def test_two_final_discharge_requests_cannot_use_the_same_mixer_balance(self):
+        self.load_sand_mixer('spindle')
+        statuses = self.parallel([
+            ('finished-product-loading', 'finishing_mixer', 'finished_spindle_tank', '50', 'parallel-filter-first'),
+            ('finished-product-loading', 'finishing_mixer', 'finished_spindle_tank', '50', 'parallel-filter-second'),
+        ])
+        self.assertEqual(statuses, [201, 400])
+        tank = self.containers['finished_spindle_tank']
+        tank.refresh_from_db()
+        self.assertEqual(tank.current_volume_liters, 50)

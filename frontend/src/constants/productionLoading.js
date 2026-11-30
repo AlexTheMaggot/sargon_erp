@@ -1,4 +1,4 @@
-export const bentoniteLoadingTarget = 'bentonite_filter'
+export const bentoniteLoadingTarget = 'bentonite_mixer'
 export const bentoniteLoadingPath = '/processing/bentonite-loading'
 export const chemicalMixerReagents = {
   path: '/processing/chemical-mixer-reagents',
@@ -19,7 +19,7 @@ export const productionMaterialOptions = [
 export const productionLoadingConfig = {
   canisters: { title: 'Загрузка производства канистр', moduleCode: 'canister-loading' },
   caps: { title: 'Загрузка производства крышек', moduleCode: 'cap-loading' },
-  [bentoniteLoadingTarget]: { title: 'Загрузка бентонита', moduleCode: 'bentonite-loading' },
+  [bentoniteLoadingTarget]: { title: 'Загрузка бентонита в песочный миксер', moduleCode: 'bentonite-loading' },
   chemical_acid: { title: 'Загрузка кислоты в химический миксер', reagent: 'Кислота', moduleCode: chemicalMixerReagents.moduleCode },
   chemical_bentonite: { title: 'Загрузка бентонита в химический миксер', reagent: 'Бентонит', moduleCode: chemicalMixerReagents.moduleCode },
 }

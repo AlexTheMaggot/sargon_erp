@@ -696,7 +696,7 @@ export const uzMessages = {
   'Выгрузка из химического миксера': 'Kimyoviy aralashtirgichdan chiqarish',
   'Раздельный учёт выгрузки воды и мусора из химического миксера.': 'Kimyoviy aralashtirgichdan chiqarilgan suv va chiqindini alohida hisobga olish.',
   'Выгрузка воды': 'Suvni chiqarish',
-  'Выгрузка мусора': 'Chiqindini chiqarish',
+  'Выгрузка асфальтина': 'Asfaltinni chiqarish',
   'Вид выгрузки': 'Chiqarish turi',
   'Выгрузка не меняет остатки масла и склада.': 'Chiqarish moy va ombor qoldiqlarini o‘zgartirmaydi.',
   'Нет активных химических миксеров.': 'Faol kimyoviy aralashtirgichlar yo‘q.',

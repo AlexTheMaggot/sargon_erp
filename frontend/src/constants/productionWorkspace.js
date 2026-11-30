@@ -2,7 +2,7 @@ import { oilFinishingForms } from './oilFinishing.js'
 import { oilManufacturingConfig } from './oilManufacturing.js'
 import { workshopTankTransfers } from './workshopTankTransfers.js'
 import { receiverModule, receiverPath } from './reactorReceivers.js'
-import { chemicalMixerDischarges } from './chemicalMixerDischarges.js'
+import { chemicalMixerDischarges, sandMixerDischarges } from './mixerDischarges.js'
 import { bentoniteLoadingPath, bentoniteLoadingTarget, chemicalMixerReagents, productionLoadingConfig } from './productionLoading.js'
 
 function oilTransferOperation(moduleCode, group, icon, description) {
@@ -17,15 +17,17 @@ export const recyclingOperations = [
   { path: '/processing/workshop-loading', label: 'Загрузка реактора переработки', moduleCode: 'workshop-loading', group: 'reactor', icon: 'factory', description: 'Передать прогретое масло из котла в реактор переработки.' },
   { path: receiverPath, label: 'Ресиверы реактора', moduleCode: receiverModule, group: 'receivers', icon: 'tank', description: 'Отметить открытие и закрытие ресиверов и перейти к сливу.' },
   ...workshopTankTransfers.map((operation) => ({ ...operation, group: operation.receiver ? 'receivers' : 'reactor', icon: 'tank' })),
+  oilTransferOperation('chemical-mixer-loading', 'chemical', 'mixer', 'Передать сырую солярку или веретенку из бака в химический миксер.'),
   { ...chemicalMixerReagents, label: chemicalMixerReagents.title, group: 'chemical', icon: 'supply',
     description: 'Раздельное списание кислоты и бентонита в химический миксер.' },
-  oilTransferOperation('chemical-mixer-loading', 'chemical', 'mixer', 'Передать сырую солярку или веретенку из бака в химический миксер.'),
   { ...chemicalMixerDischarges, group: 'chemical', icon: 'tank' },
   oilTransferOperation('finishing-mixer-loading', 'finishing', 'mixer', 'Передать масло из химического миксера в песочный миксер.'),
-  oilTransferOperation('finished-product-loading', 'finishing', 'tank', 'Перелить масло из песочного миксера в готовый бак через общий фильтр.'),
   { path: bentoniteLoadingPath, label: productionLoadingConfig[bentoniteLoadingTarget].title,
-    moduleCode: productionLoadingConfig[bentoniteLoadingTarget].moduleCode, group: 'finishing', icon: 'filter',
-    description: 'Списать бентонит со склада и записать загрузку финишного фильтра.' },
+    moduleCode: productionLoadingConfig[bentoniteLoadingTarget].moduleCode, group: 'finishing', icon: 'supply',
+    description: 'Списать бентонит со склада на выбранный песочный миксер.' },
+  { ...sandMixerDischarges, group: 'finishing', icon: 'tank' },
+  oilTransferOperation('sand-mixer-diesel-drain', 'finishing', 'tank', 'Зачислить солярку в готовый бак, минуя фильтр и не меняя остаток миксера.'),
+  oilTransferOperation('finished-product-loading', 'finishing', 'tank', 'Перелить масло из песочного миксера в готовый бак через общий фильтр.'),
 ]
 
 export const oilOperations = Object.entries(oilManufacturingConfig).map(([code, config]) => ({

@@ -334,6 +334,7 @@ class MaterialMovement(models.Model):
     TYPE_MIXER_TO_FILTER = 'mixer_to_filter'
     TYPE_FILTER_TO_FINISHED_TANK = 'filter_to_finished_tank'
     TYPE_MIXER_TO_FINISHED_TANK = 'mixer_to_finished_tank'
+    TYPE_SAND_MIXER_DIRECT_DIESEL = 'sand_mixer_direct_diesel'
     TYPE_SPINDLE_TO_CONCENTRATE = 'spindle_to_concentrate'
     TYPE_SPINDLE_TO_BLENDER = 'spindle_to_blender'
     TYPE_CONCENTRATE_TO_BLENDER = 'concentrate_to_blender'
@@ -362,6 +363,7 @@ class MaterialMovement(models.Model):
         (TYPE_MIXER_TO_FILTER, 'Загрузка финишного фильтра'),
         (TYPE_FILTER_TO_FINISHED_TANK, 'Загрузка бака готовой продукции'),
         (TYPE_MIXER_TO_FINISHED_TANK, 'Перелив через финишный фильтр'),
+        (TYPE_SAND_MIXER_DIRECT_DIESEL, 'Прямой слив солярки из песочного миксера'),
         (TYPE_SPINDLE_TO_CONCENTRATE, 'Загрузка реактора концентрата'),
         (TYPE_SPINDLE_TO_BLENDER, 'Загрузка основы в смеситель'),
         (TYPE_CONCENTRATE_TO_BLENDER, 'Передача концентрата в смеситель'),
@@ -452,6 +454,16 @@ class MaterialMovement(models.Model):
                            | (~models.Q(movement_type='mixer_to_finished_tank') & models.Q(via_filter__isnull=True))),
                 name='finished_tank_transfer_records_filter',
             ),
+            models.CheckConstraint(
+                condition=~models.Q(movement_type='sand_mixer_direct_diesel') | models.Q(
+                    oil_product='diesel', source_container__isnull=False, destination_container__isnull=False,
+                    source_volume_before__isnull=False, source_volume_before__gt=0,
+                    source_volume_after__isnull=False, source_volume_after=models.F('source_volume_before'),
+                    destination_volume_before__isnull=False, destination_volume_after__isnull=False,
+                    destination_volume_after=models.F('destination_volume_before') + models.F('volume_liters'),
+                ),
+                name='direct_diesel_discharge_snapshot_valid',
+            ),
             models.UniqueConstraint(
                 fields=['receiver_run'], condition=models.Q(is_compensated=False, receiver_run__isnull=False),
                 name='one_active_discharge_per_receiver_run',
@@ -516,6 +528,20 @@ class ChemicalMixerDischarge(models.Model):
         constraints = [
             models.CheckConstraint(condition=models.Q(quantity__gt=0), name='chemical_discharge_quantity_positive'),
             models.CheckConstraint(condition=models.Q(discharge_type__in=['water', 'waste']), name='chemical_discharge_type_valid'),
+        ]
+
+
+class SandMixerDischarge(models.Model):
+    mixer = models.ForeignKey(ProductionContainer, on_delete=models.PROTECT, related_name='sand_discharges')
+    mixer_name = models.CharField(max_length=120)
+    quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    idempotency_key = models.CharField(max_length=80, unique=True)
+    created_by = models.ForeignKey(get_user_model(), on_delete=models.SET_NULL, null=True, related_name='sand_discharges')
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=models.Q(quantity__gt=0), name='sand_discharge_quantity_positive'),
         ]
 
 
@@ -702,14 +728,15 @@ class WarehouseDocument(models.Model):
     TARGET_CAPS = 'caps'
     TARGET_OIL_CONCENTRATE = 'oil_concentrate'
     TARGET_BENTONITE_FILTER = 'bentonite_filter'
+    TARGET_BENTONITE_MIXER = 'bentonite_mixer'
     TARGET_CHEMICAL_ACID = 'chemical_acid'
     TARGET_CHEMICAL_BENTONITE = 'chemical_bentonite'
-    CHEMICAL_REAGENT_TARGETS = (TARGET_CHEMICAL_ACID, TARGET_CHEMICAL_BENTONITE)
     PRODUCTION_TARGET_CHOICES = [
         (TARGET_CANISTERS, 'Производство канистр'),
         (TARGET_CAPS, 'Производство крышек'),
         (TARGET_OIL_CONCENTRATE, 'Приготовление концентрата'),
         (TARGET_BENTONITE_FILTER, 'Загрузка бентонита'),
+        (TARGET_BENTONITE_MIXER, 'Загрузка бентонита в песочный миксер'),
         (TARGET_CHEMICAL_ACID, 'Загрузка кислоты в химический миксер'),
         (TARGET_CHEMICAL_BENTONITE, 'Загрузка бентонита в химический миксер'),
     ]
@@ -804,9 +831,9 @@ class WarehouseDocument(models.Model):
                 name='bentonite_loading_records_filter',
             ),
             models.CheckConstraint(
-                condition=(models.Q(production_target__in=['chemical_acid', 'chemical_bentonite'], production_mixer__isnull=False)
-                           | (~models.Q(production_target__in=['chemical_acid', 'chemical_bentonite']) & models.Q(production_mixer__isnull=True))),
-                name='chemical_reagent_loading_records_mixer',
+                condition=(models.Q(production_target__in=['chemical_acid', 'chemical_bentonite', 'bentonite_mixer'], production_mixer__isnull=False)
+                           | (~models.Q(production_target__in=['chemical_acid', 'chemical_bentonite', 'bentonite_mixer']) & models.Q(production_mixer__isnull=True))),
+                name='production_loading_records_mixer',
             ),
             models.CheckConstraint(
                 condition=models.Q(production_target='') | models.Q(

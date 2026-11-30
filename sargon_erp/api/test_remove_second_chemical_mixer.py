@@ -22,7 +22,8 @@ class RemoveSecondChemicalMixerTests(TransactionTestCase):
 
     def tearDown(self):
         self.model('ProductionContainer').objects.filter(pk=self.mixer.pk).update(current_volume_liters=0, oil_product='')
-        MigrationExecutor(connection).migrate([('api', '0059_chemical_mixer_reagents')])
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
         super().tearDown()
 
     def model(self, name):

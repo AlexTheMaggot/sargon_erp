@@ -38,6 +38,7 @@ from .models import MaterialMovement
 from .models import OperationAuditLog
 from .models import Permission
 from .models import ProductionContainer
+from .models import SandMixerDischarge
 from .models import RawMaterialReceipt
 from .models import ReceiptBatch
 from .models import Supplier
@@ -59,7 +60,7 @@ from .models import ProductionMaterialUsage
 from .models import OilGrade, OilManufacturingBatch
 from .oil_processing import OIL_FINISHING_STEPS, OIL_CONTAINER_PATHS
 from .oil_processing import LEGACY_MIXER_SNAPSHOT_PREFIX, SAND_MIXER_SNAPSHOT_PREFIX, container_snapshot_label
-from .oil_processing import active_finishing_filter, apply_oil_transfer, container_oil_product, lock_oil_line, oil_transfer_error
+from .oil_processing import active_finishing_filter, container_oil_product, lock_oil_line, oil_transfer_error, save_oil_balance
 from .reactor_processing import MODULE_CODE as MODULE_REACTOR_RECEIVERS
 from .reactor_processing import last_reactor_measurement, reactor_has_pending_receivers, reactor_outlet_view, reactors_overview
 
@@ -79,6 +80,7 @@ MODULE_NIGROL_LOADING = 'nigrol-loading'
 MODULE_BENTONITE_LOADING = 'bentonite-loading'
 MODULE_CHEMICAL_REAGENTS = 'chemical-mixer-reagents'
 MODULE_CHEMICAL_DISCHARGES = 'chemical-mixer-discharges'
+MODULE_SAND_DISCHARGES = 'sand-mixer-discharges'
 MODULE_WAREHOUSE_ACCOUNTING = 'warehouse-accounting'
 MODULE_WAREHOUSE_SETTINGS = 'warehouse-settings'
 MODULE_KNOWLEDGE_BASE = 'knowledge-base'
@@ -97,6 +99,7 @@ PROCESSING_FORM_MODULE_CODES = {
     MODULE_BENTONITE_LOADING,
     MODULE_CHEMICAL_REAGENTS,
     MODULE_CHEMICAL_DISCHARGES,
+    MODULE_SAND_DISCHARGES,
     MODULE_REACTOR_RECEIVERS,
 }
 PROCESSING_FORM_MODULE_CODES.update(OIL_FINISHING_STEPS)
@@ -651,7 +654,8 @@ def _container_has_movements(container):
         or container.oil_batches.exists() or container.measurements.exists()
         or (container.kind == ProductionContainer.KIND_FINISHING_FILTER
             and (container.filtered_movements.exists() or container.filter_material_documents.exists()))
-        or (container.kind == ProductionContainer.KIND_CHEMICAL_MIXER and container.mixer_material_documents.exists())
+        or (container.kind in ProductionContainer.SHARED_OIL_KINDS and container.mixer_material_documents.exists())
+        or (container.kind == ProductionContainer.KIND_FINISHING_MIXER and container.sand_discharges.exists())
     )
 
 
@@ -823,14 +827,14 @@ def _overview_container_totals(kind):
     }
 
 
-def _overview_container_items(kind, loading_type):
+def _overview_container_items(kind, *loading_types):
     containers = (
         ProductionContainer.objects
         .filter(kind=kind, is_active=True)
         .annotate(
             last_loading_at=Max(
                 'incoming_movements__moved_at',
-                filter=Q(incoming_movements__movement_type=loading_type),
+                filter=Q(incoming_movements__movement_type__in=loading_types),
             ),
         )
         .order_by('number')
@@ -1130,17 +1134,40 @@ def _compensate_movement(movement_id, user, reason):
         compensation_destination_before = None
         compensation_destination_after = None
 
-        if movement.movement_type in MaterialMovement.OIL_FINISHING_TYPES:
+        if movement.movement_type == MaterialMovement.TYPE_SAND_MIXER_DIRECT_DIESEL:
+            if source is None or destination is None or destination.current_volume_liters < movement.volume_liters:
+                return None, 'В баке готовой солярки недостаточно продукта для отмены.'
+            compensation_source_before = destination.current_volume_liters
+            compensation_source_after = compensation_source_before - movement.volume_liters
+            compensation_destination_before = compensation_destination_after = source.current_volume_liters
+            save_oil_balance(destination, compensation_source_after)
+            source.save(update_fields=['updated_at'])
+            compensation_source, compensation_destination = destination, source
+        elif movement.movement_type in MaterialMovement.OIL_FINISHING_TYPES:
             if source is None or destination is None:
                 return None, 'Production container not found.'
-            error = oil_transfer_error(destination, source, movement.volume_liters, movement.oil_product)
+            restored_volume = movement.volume_liters
+            if movement.movement_type == MaterialMovement.TYPE_MIXER_TO_FINISHED_TANK and movement.source_volume_after == 0:
+                later_operations = MaterialMovement.objects.filter(
+                    Q(source_container=source) | Q(destination_container=source), pk__gt=movement.pk, is_compensated=False,
+                ).exclude(movement_type=MaterialMovement.TYPE_COMPENSATION)
+                if source.current_volume_liters != 0 or later_operations.exists():
+                    return None, 'Сначала отмените более поздние движения песочного миксера.'
+                if movement.source_volume_before is not None:
+                    restored_volume = movement.source_volume_before
+            if destination.kind == ProductionContainer.KIND_FINISHING_MIXER and destination.outgoing_movements.filter(
+                movement_type=MaterialMovement.TYPE_SAND_MIXER_DIRECT_DIESEL, pk__gt=movement.pk, is_compensated=False,
+            ).exists():
+                return None, 'Сначала отмените более поздний прямой слив солярки из этого миксера.'
+            error = oil_transfer_error(destination, source, movement.volume_liters, movement.oil_product, destination_credit=restored_volume)
             if error:
                 return None, error
             compensation_source_before = destination.current_volume_liters
             compensation_source_after = compensation_source_before - movement.volume_liters
             compensation_destination_before = source.current_volume_liters
-            compensation_destination_after = compensation_destination_before + movement.volume_liters
-            apply_oil_transfer(destination, source, movement.volume_liters, movement.oil_product)
+            compensation_destination_after = compensation_destination_before + restored_volume
+            save_oil_balance(destination, compensation_source_after)
+            save_oil_balance(source, compensation_destination_after, movement.oil_product)
             compensation_source = destination
             compensation_destination = source
         elif movement.movement_type == MaterialMovement.TYPE_RECEIPT_TO_TANK:
@@ -2235,12 +2262,22 @@ def chemical_mixers_view(request):
 
 @csrf_exempt
 def chemical_mixer_discharges_view(request):
+    return _mixer_discharges_view(request)
+
+
+@csrf_exempt
+def sand_mixer_discharges_view(request):
+    return _mixer_discharges_view(request, sand=True)
+
+
+def _mixer_discharges_view(request, *, sand=False):
     if request.method not in ('GET', 'POST'):
         return _method_not_allowed()
-    user, error = _require_processing_permission(request, MODULE_CHEMICAL_DISCHARGES)
+    user, error = _require_processing_permission(request, MODULE_SAND_DISCHARGES if sand else MODULE_CHEMICAL_DISCHARGES)
     if error:
         return error
-    mixers = ProductionContainer.objects.filter(kind=ProductionContainer.KIND_CHEMICAL_MIXER, is_active=True)
+    mixer_kind = ProductionContainer.KIND_FINISHING_MIXER if sand else ProductionContainer.KIND_CHEMICAL_MIXER
+    mixers = ProductionContainer.objects.filter(kind=mixer_kind, is_active=True)
     if request.method == 'GET':
         return JsonResponse({'mixers': [{'id': mixer.pk, 'name': mixer.display_name} for mixer in mixers]})
 
@@ -2248,39 +2285,49 @@ def chemical_mixer_discharges_view(request):
     if not isinstance(body, dict):
         return _invalid_json_body()
     mixer_id = body.get('mixer_id')
-    discharge_type = body.get('discharge_type')
+    discharge_type = body.get('discharge_type', 'waste' if sand else None)
     quantity = _volume_value(body.get('quantity'))
     key = body.get('idempotency_key')
     if not isinstance(key, str) or not key.strip() or len(key) > 80:
         return _json_error('Valid idempotency key is required.', 400)
-    if discharge_type not in (ChemicalMixerDischarge.TYPE_WATER, ChemicalMixerDischarge.TYPE_WASTE) or quantity is None:
+    if sand:
+        if discharge_type != 'waste' or quantity is None:
+            return _json_error('Укажите положительный вес мусора в кг с точностью до тысячных.', 400)
+    elif discharge_type not in (ChemicalMixerDischarge.TYPE_WATER, ChemicalMixerDischarge.TYPE_WASTE) or quantity is None:
         return _json_error('Выберите вид выгрузки и укажите положительное количество с точностью до тысячных.', 400)
+    mixer_error = 'Выберите активный песочный миксер.' if sand else 'Выберите активный химический миксер.'
     if type(mixer_id) is not int or not 0 < mixer_id < 2 ** 63:
-        return _json_error('Выберите активный химический миксер.', 400)
+        return _json_error(mixer_error, 400)
 
+    records = SandMixerDischarge.objects if sand else ChemicalMixerDischarge.objects
     key = key.strip()
     with transaction.atomic():
-        record = ChemicalMixerDischarge.objects.filter(idempotency_key=key).first()
+        record = records.filter(idempotency_key=key).first()
         created = False
         if record is None:
             mixer = mixers.select_for_update().filter(pk=mixer_id).first()
             if mixer is None:
-                return _json_error('Выберите активный химический миксер.', 400)
-            record, created = ChemicalMixerDischarge.objects.get_or_create(idempotency_key=key, defaults={
-                'mixer': mixer, 'mixer_name': mixer.display_name, 'discharge_type': discharge_type,
+                return _json_error(mixer_error, 400)
+            record, created = records.get_or_create(idempotency_key=key, defaults={
+                'mixer': mixer, 'mixer_name': mixer.display_name,
                 'quantity': quantity, 'created_by': user,
+                **({} if sand else {'discharge_type': discharge_type}),
             })
-        if (record.mixer_id != mixer_id or record.discharge_type != discharge_type
+        if (record.mixer_id != mixer_id or (not sand and record.discharge_type != discharge_type)
                 or record.quantity != quantity or record.created_by_id != user.pk):
             return _json_error('Idempotency key is already used.', 409)
+        quantity_unit = 'кг' if sand else record.quantity_unit
+        formatted_quantity = format(record.quantity, '.3f')
         if created:
-            _audit_operation('chemical_mixer_discharge_created', 'chemical_mixer_discharge', record.pk, user, {
-                'mixer': record.mixer_name, 'discharge_kind': record.get_discharge_type_display(),
-                'quantity': format(record.quantity, '.3f'), 'quantity_unit': record.quantity_unit,
+            object_type = 'sand_mixer_discharge' if sand else 'chemical_mixer_discharge'
+            _audit_operation(f'{object_type}_created', object_type, record.pk, user, {
+                ('sand_mixer' if sand else 'mixer'): record.mixer_name,
+                'discharge_kind': 'Мусор' if sand else record.get_discharge_type_display(),
+                'quantity': formatted_quantity, 'quantity_unit': quantity_unit,
             })
     return JsonResponse({
-        'id': record.pk, 'mixer_name': record.mixer_name, 'discharge_type': record.discharge_type,
-        'quantity': format(record.quantity, '.3f'), 'quantity_unit': record.quantity_unit,
+        'id': record.pk, 'mixer_name': record.mixer_name, 'discharge_type': discharge_type,
+        'quantity': formatted_quantity, 'quantity_unit': quantity_unit,
         'created_at': record.created_at.isoformat(),
     }, status=201 if created else 200)
 
@@ -2948,6 +2995,7 @@ def _serialize_warehouse_document_line(line):
 
 def _serialize_warehouse_document(document):
     lines = list(document.lines.all())
+    equipment = document.production_mixer or document.production_filter
     return {
         'id': document.pk,
         'number': document.number,
@@ -2965,6 +3013,7 @@ def _serialize_warehouse_document(document):
         'purpose': document.purpose,
         'production_target': document.production_target,
         'production_target_label': document.get_production_target_display(),
+        'production_equipment_name': equipment.display_name if equipment else '',
         'created_by': document.created_by.get_username() if document.created_by else '',
         'posted_by': document.posted_by.get_username() if document.posted_by else '',
         'confirmed_by': document.confirmed_by.get_username() if document.confirmed_by else '',
@@ -3461,7 +3510,10 @@ def warehouse_documents_view(request):
             return _permission_denied()
         documents = (
             WarehouseDocument.objects
-            .select_related('source_warehouse', 'destination_warehouse', 'supplier__city', 'created_by', 'posted_by', 'confirmed_by')
+            .select_related(
+                'source_warehouse', 'destination_warehouse', 'supplier__city', 'created_by', 'posted_by', 'confirmed_by',
+                'production_mixer', 'production_filter',
+            )
             .prefetch_related('lines__item__category', 'lines__item__unit')
         )
         document_type = request.GET.get('type')
@@ -3724,11 +3776,15 @@ def warehouse_document_cancel_view(request, document_id):
 PRODUCTION_LOADING_CONFIG = {
     WarehouseDocument.TARGET_CANISTERS: (MODULE_CANISTER_LOADING, (InventoryItem.MATERIAL_GRANULES, InventoryItem.MATERIAL_DYE)),
     WarehouseDocument.TARGET_CAPS: (MODULE_CAP_LOADING, (InventoryItem.MATERIAL_GRANULES, InventoryItem.MATERIAL_DYE)),
-    WarehouseDocument.TARGET_BENTONITE_FILTER: (MODULE_BENTONITE_LOADING, (InventoryItem.MATERIAL_BENTONITE,)),
+    WarehouseDocument.TARGET_BENTONITE_MIXER: (MODULE_BENTONITE_LOADING, (InventoryItem.MATERIAL_BENTONITE,)),
     WarehouseDocument.TARGET_CHEMICAL_ACID: (MODULE_CHEMICAL_REAGENTS, (InventoryItem.MATERIAL_ACID,)),
     WarehouseDocument.TARGET_CHEMICAL_BENTONITE: (MODULE_CHEMICAL_REAGENTS, (InventoryItem.MATERIAL_BENTONITE,)),
 }
-EQUIPMENT_LOADING_TARGETS = (WarehouseDocument.TARGET_BENTONITE_FILTER, *WarehouseDocument.CHEMICAL_REAGENT_TARGETS)
+PRODUCTION_LOADING_MIXER_KINDS = {
+    WarehouseDocument.TARGET_BENTONITE_MIXER: ProductionContainer.KIND_FINISHING_MIXER,
+    WarehouseDocument.TARGET_CHEMICAL_ACID: ProductionContainer.KIND_CHEMICAL_MIXER,
+    WarehouseDocument.TARGET_CHEMICAL_BENTONITE: ProductionContainer.KIND_CHEMICAL_MIXER,
+}
 
 
 def _production_loading_user(request, target):
@@ -3749,23 +3805,19 @@ def _production_loading_user(request, target):
 def _production_loading_queryset():
     return WarehouseDocument.objects.exclude(production_target='').select_related(
         'source_warehouse', 'destination_warehouse', 'supplier__city', 'created_by', 'posted_by', 'confirmed_by',
-        'production_filter', 'production_mixer',
+        'production_mixer', 'production_filter',
     ).prefetch_related('lines__item__category', 'lines__item__unit', 'movements')
 
 
 def _serialize_production_loading(document):
-    if document.production_target in EQUIPMENT_LOADING_TARGETS:
-        equipment = (
-            {'mixer_name': document.production_mixer.display_name}
-            if document.production_mixer_id else {'filter_name': document.production_filter.display_name}
-        )
+    if document.production_target in PRODUCTION_LOADING_MIXER_KINDS:
         return {
             'id': document.pk, 'number': document.number, 'posted_at': document.posted_at.isoformat() if document.posted_at else '',
             'posted_by': document.posted_by.get_username() if document.posted_by else '',
             'status': document.status, 'status_label': document.get_status_display(),
             'purpose': document.purpose, 'production_target_label': document.get_production_target_display(),
             'source_warehouse': {'id': document.source_warehouse_id, 'name': document.source_warehouse.name},
-            **equipment,
+            'mixer_name': document.production_mixer.display_name,
             'lines': [{
                 'id': line.pk, 'item': _serialize_production_item(line.item), 'quantity': str(line.quantity),
             } for line in document.lines.all()],
@@ -3787,7 +3839,7 @@ def production_loading_reference_view(request, target):
     user, error = _production_loading_user(request, target)
     if error:
         return error
-    equipment_loading = target in EQUIPMENT_LOADING_TARGETS
+    mixer_kind = PRODUCTION_LOADING_MIXER_KINDS.get(target)
     eligible = InventoryItem.objects.filter(
         production_material__in=PRODUCTION_LOADING_CONFIG[target][1],
         is_active=True, category__is_active=True, unit__is_active=True,
@@ -3803,19 +3855,13 @@ def production_loading_reference_view(request, target):
         for warehouse in item.permanent_warehouses.all():
             if warehouse.is_active:
                 warehouses[warehouse.pk] = ({'id': warehouse.pk, 'name': warehouse.name}
-                                            if equipment_loading else _serialize_warehouse(warehouse))
+                                            if mixer_kind else _serialize_warehouse(warehouse))
                 rows.append({
                     'warehouse_id': warehouse.pk, 'item': _serialize_production_item(item),
                     'quantity': str(balances.get((warehouse.pk, item.pk), Decimal('0.00'))),
                 })
-    if target == WarehouseDocument.TARGET_BENTONITE_FILTER:
-        filter_equipment = active_finishing_filter()
-        return JsonResponse({
-            'warehouses': list(warehouses.values()), 'materials': rows,
-            'filter_name': filter_equipment.display_name if filter_equipment else '',
-        })
-    if target in WarehouseDocument.CHEMICAL_REAGENT_TARGETS:
-        mixers = ProductionContainer.objects.filter(kind=ProductionContainer.KIND_CHEMICAL_MIXER, is_active=True)
+    if mixer_kind:
+        mixers = ProductionContainer.objects.filter(kind=mixer_kind, is_active=True)
         return JsonResponse({
             'warehouses': list(warehouses.values()), 'materials': rows,
             'mixers': [{'id': mixer.pk, 'name': mixer.display_name} for mixer in mixers],
@@ -3838,8 +3884,9 @@ def production_loadings_view(request, target):
     if error:
         return error
     queryset = _production_loading_queryset()
-    for_filter = target == WarehouseDocument.TARGET_BENTONITE_FILTER
-    for_mixer = target in WarehouseDocument.CHEMICAL_REAGENT_TARGETS
+    mixer_kind = PRODUCTION_LOADING_MIXER_KINDS.get(target)
+    mixer_error = ('Выберите активный песочный миксер.' if mixer_kind == ProductionContainer.KIND_FINISHING_MIXER
+                   else 'Выберите активный химический миксер.')
     if request.method == 'GET':
         return JsonResponse({'items': [_serialize_production_loading(document) for document in queryset.filter(production_target=target)]})
     body = _json_body(request)
@@ -3847,21 +3894,21 @@ def production_loadings_view(request, target):
         return _invalid_json_body()
     key = body.get('idempotency_key')
     warehouse_id = body.get('source_warehouse_id')
-    mixer_id = body.get('mixer_id') if for_mixer else None
+    mixer_id = body.get('mixer_id') if mixer_kind else None
     purpose = body.get('purpose', '')
     if not isinstance(key, str) or not key.strip() or len(key) > 80:
         return JsonResponse({'detail': 'Необходим корректный ключ запроса загрузки.'}, status=400)
     if type(warehouse_id) is not int or warehouse_id <= 0:
         return JsonResponse({'detail': 'Необходимо выбрать склад.'}, status=400)
-    if for_mixer and (type(mixer_id) is not int or not 0 < mixer_id < 2 ** 63):
-        return JsonResponse({'detail': 'Выберите активный химический миксер.'}, status=400)
+    if mixer_kind and (type(mixer_id) is not int or not 0 < mixer_id < 2 ** 63):
+        return JsonResponse({'detail': mixer_error}, status=400)
     if not isinstance(purpose, str) or len(purpose) > 1000:
         return JsonResponse({'detail': 'Комментарий должен содержать не более 1000 символов.'}, status=400)
     purpose = purpose.strip() or dict(WarehouseDocument.PRODUCTION_TARGET_CHOICES)[target]
     raw_lines = body.get('lines')
     if not isinstance(raw_lines, list) or not 1 <= len(raw_lines) <= 100:
         return JsonResponse({'detail': 'Добавьте от 1 до 100 строк загрузки.'}, status=400)
-    if target in EQUIPMENT_LOADING_TARGETS and len(raw_lines) != 1:
+    if mixer_kind and len(raw_lines) != 1:
         return JsonResponse({'detail': 'В одной загрузке укажите только один материал.'}, status=400)
     lines = []
     for raw_line in raw_lines:
@@ -3879,23 +3926,17 @@ def production_loadings_view(request, target):
         return _production_loading_replay(existing, target, warehouse_id, mixer_id, lines, purpose, user)
     try:
         with transaction.atomic():
-            filter_equipment = None
             mixer = None
-            if for_filter or for_mixer:
+            if mixer_kind:
                 lock_oil_line()
                 existing = queryset.filter(idempotency_key=key).first()
                 if existing:
                     return _production_loading_replay(existing, target, warehouse_id, mixer_id, lines, purpose, user)
-            if for_filter:
-                filter_equipment = active_finishing_filter()
-                if filter_equipment is None:
-                    raise ValueError('Настройте активный финишный фильтр.')
-            if for_mixer:
                 mixer = ProductionContainer.objects.select_for_update().filter(
-                    pk=mixer_id, kind=ProductionContainer.KIND_CHEMICAL_MIXER, is_active=True,
+                    pk=mixer_id, kind=mixer_kind, is_active=True,
                 ).first()
                 if mixer is None:
-                    raise ValueError('Выберите активный химический миксер.')
+                    raise ValueError(mixer_error)
             warehouse = Warehouse.objects.filter(pk=warehouse_id, is_active=True).first()
             if warehouse is None:
                 raise ValueError('Выбранный склад не найден или неактивен.')
@@ -3920,7 +3961,7 @@ def production_loadings_view(request, target):
                 number=_next_warehouse_document_number(WarehouseDocument.TYPE_ISSUE, now),
                 document_type=WarehouseDocument.TYPE_ISSUE, status=WarehouseDocument.STATUS_POSTED,
                 document_date=now, source_warehouse=warehouse, purpose=purpose,
-                production_target=target, production_filter=filter_equipment, production_mixer=mixer, idempotency_key=key,
+                production_target=target, production_mixer=mixer, idempotency_key=key,
                 created_by=user, posted_by=user, posted_at=now,
             )
             for line in sorted(lines, key=lambda value: value['item_id']):

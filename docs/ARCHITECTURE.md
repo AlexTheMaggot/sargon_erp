@@ -126,9 +126,13 @@ MaterialMovement → 0..1 компенсируемое MaterialMovement
   активный, `capacity_liters=null`, технический объём равен нулю, из сверки исключён.
   Миграция останавливается при ненулевом старом остатке или нескольких активных
   фильтрах и не пишет начальные складские данные. Старые движения сохраняются.
-  `MaterialMovement.via_filter` связывает прямой перелив с фильтром, а
-  `WarehouseDocument.production_filter` — независимую загрузку бентонита.
+  `MaterialMovement.via_filter` связывает перелив через фильтр с оборудованием,
+  а `WarehouseDocument.production_filter` сохраняет прежнюю загрузку бентонита.
   Откат к схеме с вместимостью действующего фильтра требует резервной копии.
+- Прямой слив солярки из песочного миксера записывается отдельным типом движения
+  без `via_filter`. Снимки остатка миксера до и после совпадают; объём движения —
+  фактический приход в бак. При переливе через фильтр снимок после равен нулю.
+  Компенсация использует эти снимки и не переписывает прежние частичные переливы.
 - `0059` добавляет роль номенклатуры `acid` в литрах и связь складского расхода
   `WarehouseDocument.production_mixer` с химическим миксером. Кислота и бентонит
   используют раздельные назначения документа и один модуль. Номенклатура и
@@ -281,10 +285,11 @@ WarehouseDocumentSequence → номер по типу документа и г�
 | Сверка ёмкостей | `processing/container-reconciliations/`: GET — ёмкости и история, POST — новая сверка или версия; GET `<id>/` — подробности |
 | Ресиверы реактора | `processing/receiver-runs/`: GET — очередь, состояния и история; POST — подтверждение открытия/закрытия. В прежних маршрутах загрузки сырых баков GET возвращает закрытые ресиверы нужного продукта, POST принимает `receiver_run_id` |
 | Выгрузка из химмиксера | `processing/chemical-mixer-discharges/`: GET — активные миксеры; POST — независимая запись `ChemicalMixerDischarge` и аудит. Не создаёт движения масла или складские документы |
+| Выгрузка из песочного миксера | `processing/sand-mixer-discharges/`: GET — активные песочные миксеры; POST — запись `SandMixerDischarge` и аудит по `mixer_id`, `quantity` (кг) и `idempotency_key`. Не создаёт движения масла или складские документы |
 | Движения | `tank-to-boiler/`, `boiler-to-workshop/`, `workshop-to-raw-diesel-tank/`, `workshop-to-raw-spindle-tank/`, `workshop-to-nigrol-tank/` — все под `processing/movements/` |
 | Финишная очистка | `processing/oil-containers/{finishing-mixers,finishing-filters,finished-diesel-tanks,finished-spindle-tanks}/`: GET/POST; изменение/удаление через общий `processing/containers/<id>/` |
-| Движения финишной очистки | `processing/oil-movements/{chemical-mixer-loading,finishing-mixer-loading,finished-product-loading}/`: POST; GET — история соответствующей операции по 10 записей. Последняя операция проводится из песочного миксера в бак через общий фильтр |
-| Бентонит | `warehouse/production-loadings/bentonite_filter/`: GET — история, POST — загрузка; `reference-data/` — активный фильтр и закреплённый материал в кг на подходящих складах |
+| Движения финишной очистки | `processing/oil-movements/{chemical-mixer-loading,finishing-mixer-loading,sand-mixer-diesel-drain,finished-product-loading}/`: POST; GET — история по 10 записей. Прямой слив не требует фильтра, перелив через фильтр полностью обнуляет песочный миксер |
+| Бентонит в песочный миксер | `warehouse/production-loadings/bentonite_mixer/`: GET — история, POST — загрузка с `mixer_id`; `reference-data/` — активные песочные миксеры и закреплённый материал в кг. Старые списания на фильтр остаются в складских документах |
 | Реагенты химмиксера | `warehouse/production-loadings/{chemical_acid,chemical_bentonite}/`: GET — раздельная история, POST — списание одного материала с `mixer_id`; `reference-data/` — активные химмиксеры и остаток выбранного материала |
 | Производство масел | `oil-production/operations/{concentrate-loading,oil-blending,oil-tank-loading,oil-filling}/`: GET — справочные данные/история, POST — проведение |
 | Партии масел | `oil-production/batches/<id>/{complete,cancel}/`: POST; отмена только администратором |

@@ -63,10 +63,12 @@ Staff/член административной группы может виде
 | `canister-loading` | `/production/canister-loading` | `view`, `create`: гранулы и красители со склада в производство канистр |
 | `cap-loading` | `/production/cap-loading` | `view`, `create`: гранулы и красители со склада в производство крышек |
 | `finishing-mixer-loading` | `/processing/finishing-mixer-loading` | `view`, `create`: химмиксер → песочный миксер |
+| `sand-mixer-diesel-drain` | `/processing/sand-mixer-diesel-drain` | `view`, `create`: прямой слив из песочного миксера с веретенкой в бак готовой солярки; оба права у начальника смены |
 | `finished-product-loading` | `/processing/finished-product-loading` | `view`, `create`: песочный миксер → готовый бак через финишный фильтр |
-| `bentonite-loading` | `/processing/bentonite-loading` | `view`: история и складской остаток только бентонита; `create`: загрузка фильтра |
+| `bentonite-loading` | `/processing/bentonite-loading` | `view`: справочник песочных миксеров, история и складской остаток только бентонита; `create`: списание на выбранный песочный миксер |
 | `chemical-mixer-reagents` | `/processing/chemical-mixer-reagents` | `view`: активные миксеры, остатки и история двух реагентов; `create`: раздельные списания в миксер |
 | `chemical-mixer-discharges` | `/processing/chemical-mixer-discharges` | `view`: названия активных химмиксеров; `create`: запись выгрузки воды или мусора. Оба права у начальника смены |
+| `sand-mixer-discharges` | `/processing/sand-mixer-discharges` | `view`: названия активных песочных миксеров; `create`: запись выгрузки мусора в кг. Оба права у начальника смены, журнал — только у администратора |
 | `concentrate-loading` | `/oil-production/concentrate-loading` | `view`, `create`: реактор, веретенка и складское списание полипропилена; завершение открытой партии |
 | `oil-blending` | `/oil-production/oil-blending` | `view`, `create`: основа + фактически перелитый концентрат в смеситель, марка масла; завершение партии |
 | `oil-tank-loading` | `/oil-production/oil-tank-loading` | `view`, `create`: измеренный перелив из смесителя в бак той же марки |

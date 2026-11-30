@@ -1,11 +1,10 @@
 from decimal import Decimal, InvalidOperation
 
 from django.db import connection, IntegrityError, transaction
-from django.db.models import Sum
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 
-from .models import MaterialMovement, ProductionContainer, WarehouseDocument
+from .models import MaterialMovement, ProductionContainer, WarehouseDocument, WarehouseDocumentLine
 
 
 LEGACY_MIXER_SNAPSHOT_PREFIX = 'Финишный миксер №'
@@ -30,6 +29,13 @@ OIL_FINISHING_STEPS = {
         'sources': (ProductionContainer.KIND_CHEMICAL_MIXER,),
         'destinations': (ProductionContainer.KIND_FINISHING_MIXER,),
         'movement_type': MaterialMovement.TYPE_CHEMICAL_TO_FINISHING_MIXER,
+    },
+    'sand-mixer-diesel-drain': {
+        'title': 'Прямой слив солярки из песочного миксера',
+        'sources': (ProductionContainer.KIND_FINISHING_MIXER,),
+        'destinations': (ProductionContainer.KIND_FINISHED_DIESEL_TANK,),
+        'movement_type': MaterialMovement.TYPE_SAND_MIXER_DIRECT_DIESEL,
+        'direct_diesel': True,
     },
     'finished-product-loading': {
         'title': 'Перелив через финишный фильтр',
@@ -66,12 +72,16 @@ def container_oil_product(container):
     return container.oil_product
 
 
-def oil_transfer_error(source, destination, volume, product):
+def oil_transfer_error(source, destination, volume, product, *, destination_credit=None):
     if not product or container_oil_product(source) != product:
         return 'Продукт источника не соответствует движению.'
     if source.current_volume_liters < volume:
         return 'В источнике недостаточно продукта.'
-    if destination.current_volume_liters + volume > destination.capacity_liters:
+    return oil_destination_error(destination, volume if destination_credit is None else destination_credit, product)
+
+
+def oil_destination_error(destination, credit, product):
+    if destination.current_volume_liters + credit > destination.capacity_liters:
         return 'Объём превышает свободную вместимость получателя.'
     destination_product = container_oil_product(destination)
     if destination_product and destination_product != product:
@@ -83,15 +93,11 @@ def oil_transfer_error(source, destination, volume, product):
     return None
 
 
-def apply_oil_transfer(source, destination, volume, product):
-    source.current_volume_liters -= volume
-    destination.current_volume_liters += volume
-    if source.kind in ProductionContainer.SHARED_OIL_KINDS and source.current_volume_liters == 0:
-        source.oil_product = ''
-    if destination.kind in ProductionContainer.SHARED_OIL_KINDS:
-        destination.oil_product = product
-    for container in (source, destination):
-        container.save(update_fields=['current_volume_liters', 'oil_product', 'updated_at'])
+def save_oil_balance(container, volume, product=None):
+    container.current_volume_liters = volume
+    if container.kind in ProductionContainer.SHARED_OIL_KINDS:
+        container.oil_product = (product or container.oil_product) if volume else ''
+    container.save(update_fields=['current_volume_liters', 'oil_product', 'updated_at'])
 
 
 @csrf_exempt
@@ -161,6 +167,7 @@ def oil_movements_view(request, step):
         volume = Decimal(str(body.get('volume_liters')))
         if not volume.is_finite() or not 0 < volume <= Decimal('99999999999.999') or volume != volume.quantize(Decimal('0.001')):
             raise ValueError
+        volume = volume.quantize(Decimal('0.001'))
     except (TypeError, ValueError, InvalidOperation, OverflowError):
         return JsonResponse({'detail': 'Выберите источник, получателя и положительный объём с точностью до 0,001 л.'}, status=400)
     key = body.get('idempotency_key')
@@ -180,7 +187,15 @@ def oil_movements_view(request, step):
         if destination is None or not destination.is_active or destination.kind not in config['destinations']:
             return JsonResponse({'detail': 'Выберите активного получателя соответствующего этапа.'}, status=400)
         product = container_oil_product(source)
-        error = oil_transfer_error(source, destination, volume, product)
+        if config.get('direct_diesel'):
+            if source.current_volume_liters <= 0 or product != 'spindle':
+                return JsonResponse({'detail': 'Прямой слив доступен только из непустого песочного миксера с веретенкой.'}, status=400)
+            product = 'diesel'
+            error = oil_destination_error(destination, volume, product)
+            source_after = source.current_volume_liters
+        else:
+            error = oil_transfer_error(source, destination, volume, product)
+            source_after = Decimal('0.000') if config.get('via_filter') else source.current_volume_liters - volume
         if error:
             return JsonResponse({'detail': error}, status=400)
         filter_equipment = active_finishing_filter() if config.get('via_filter') else None
@@ -195,7 +210,7 @@ def oil_movements_view(request, step):
                     via_filter=filter_equipment,
                     oil_product=product, volume_liters=volume, created_by=user, idempotency_key=key,
                     source_snapshot=source.display_name, destination_snapshot=destination.display_name,
-                    source_volume_before=source.current_volume_liters, source_volume_after=source.current_volume_liters - volume,
+                    source_volume_before=source.current_volume_liters, source_volume_after=source_after,
                     destination_volume_before=destination.current_volume_liters, destination_volume_after=destination.current_volume_liters + volume,
                     system_description=config['title'],
                 )
@@ -204,7 +219,8 @@ def oil_movements_view(request, step):
             if existing:
                 return _idempotent_response(existing, user, config, source_id, destination_id, volume)
             raise
-        apply_oil_transfer(source, destination, volume, product)
+        save_oil_balance(source, movement.source_volume_after)
+        save_oil_balance(destination, movement.destination_volume_after, product)
         _audit_operation('movement_created', 'material_movement', movement.pk, user, {
             'movement_number': movement.movement_number, 'volume_liters': str(volume), 'product_name': product_name,
         })
@@ -217,20 +233,28 @@ def oil_overview():
     for kind in OIL_CONTAINER_PATHS.values():
         if kind == ProductionContainer.KIND_FINISHING_FILTER:
             continue
-        step = next(config for config in OIL_FINISHING_STEPS.values() if kind in config['destinations'])
-        items = _overview_container_items(kind, step['movement_type'])
+        loading_types = (config['movement_type'] for config in OIL_FINISHING_STEPS.values() if kind in config['destinations'])
+        items = _overview_container_items(kind, *loading_types)
         products = dict(ProductionContainer.objects.filter(kind=kind).values_list('pk', 'oil_product'))
         for item in items:
             item['oil_product'] = products[item['id']]
+        if kind == ProductionContainer.KIND_FINISHING_MIXER:
+            latest_loadings = WarehouseDocumentLine.objects.filter(
+                document__production_target=WarehouseDocument.TARGET_BENTONITE_MIXER,
+                document__status=WarehouseDocument.STATUS_POSTED,
+                document__production_mixer_id__in=[item['id'] for item in items],
+            ).order_by('document__production_mixer_id', '-document__posted_at', '-document_id').distinct(
+                'document__production_mixer_id',
+            ).values_list('document__production_mixer_id', 'quantity', 'document__posted_at')
+            loadings_by_mixer = {
+                mixer_id: (str(quantity), posted_at.isoformat())
+                for mixer_id, quantity, posted_at in latest_loadings
+            }
+            for item in items:
+                item['last_bentonite_kg'], item['last_bentonite_at'] = loadings_by_mixer.get(item['id'], (None, None))
         result[kind] = {**_overview_container_totals(kind), 'items': items}
     filter_equipment = active_finishing_filter()
-    loading = WarehouseDocument.objects.filter(
-        production_filter=filter_equipment, production_target=WarehouseDocument.TARGET_BENTONITE_FILTER,
-        status=WarehouseDocument.STATUS_POSTED,
-    ).annotate(quantity=Sum('lines__quantity')).order_by('-posted_at', '-pk').first() if filter_equipment else None
     result[ProductionContainer.KIND_FINISHING_FILTER] = {
         'name': filter_equipment.display_name if filter_equipment else '',
-        'last_bentonite_kg': str(loading.quantity) if loading and loading.quantity is not None else None,
-        'last_bentonite_at': loading.posted_at.isoformat() if loading else None,
     }
     return result
