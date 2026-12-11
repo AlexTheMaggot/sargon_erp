@@ -2,14 +2,14 @@ import { useEffect, useState } from 'react'
 import { apiRequest } from '../../api/client'
 import { DashboardShell } from '../../components/Layout/DashboardShell'
 import { Modal } from '../../components/Modal/Modal'
-import { emptySalesForms, salesModule, salesStages, salesTerms } from '../../constants/sales'
+import { emptySalesForms, salesModes, salesModule, salesStages, salesTerms } from '../../constants/sales'
 import { formatNumber, getLocale, t } from '../../i18n/core'
 import { BuyerDirectory } from './BuyerDirectory'
 import { BuyerSearch } from './BuyerSearch.jsx'
+import { ProductDirectory } from './ProductDirectory'
 import { SalesSearch } from './SalesSearch'
 import './SalesPage.css'
 
-const modes = { bulk: 'Розлив', packaged: 'В таре' }
 const methodLabels = { bank: 'Перечисление', card: 'Карта', cash: 'Наличные' }
 const paymentLabels = { deposit: 'Пополнение баланса', balance: 'Оплата с баланса', balance_return: 'Возврат на баланс', direct: 'Оплата', refund: 'Возврат оплаты' }
 const createLabels = { buyers: 'Новый покупатель', products: 'Новый товар', deals: 'Новая сделка' }
@@ -80,7 +80,7 @@ function Editor({ mode, record, data, close, run, busy, error, canUpdate }) {
       </>}
       {mode === 'products' && <>
         <Field label="Название" maxLength={120} onChange={change('name')} required value={form.name} />
-        <Choice label="Вид продажи" value={form.kind} onChange={change('kind')} choices={Object.entries(modes).map(([code, label]) => [code, t(label)])} />
+        <Choice label="Вид продажи" value={form.kind} onChange={change('kind')} choices={Object.entries(salesModes).map(([code, label]) => [code, t(label)])} />
         <Field label="Цена, UZS" min="0" step="0.01" type="number" onChange={change('price')} required value={form.price} />
         {form.kind === 'bulk'
           ? <MultiChoice label="Подходящие баки" values={form.tank_ids} onChange={change('tank_ids')} choices={options(data.tanks, tankLabel)} />
@@ -319,6 +319,7 @@ export function SalesPage({ onLogout, page, token, user }) {
   }
 
   const record = data && modal?.id && data[section]?.find((row) => row.id === modal.id)
+  const editDirectoryRecord = can('update') ? (id) => open({ mode: 'edit', id }) : undefined
   const close = () => open(null)
   return <DashboardShell title={t(label)} user={user} onLogout={onLogout}>
     <section className="sales-page">
@@ -328,20 +329,10 @@ export function SalesPage({ onLogout, page, token, user }) {
       {loadError && <p className="auth-error" role="alert">{t(loadError)}</p>}
       {!data && !loadError && <p className="empty-state">{t('Загрузка…')}</p>}
       {data && section === 'deals' && <Board deals={data.deals} open={(id) => open({ mode: 'deal', id })} />}
-      {data && section === 'buyers' && <BuyerDirectory buyers={data.buyers} canUpdate={Boolean(can('update'))}
-        formatBalance={money} open={open} />}
-      {data && section === 'products' && <div className="sales-directory">
-        {data.products.map((row) => <article className="sales-record" key={row.id}>
-          <div>
-            <strong>{row.name}</strong>
-            <p>{t(modes[row.kind])} · {money(row.price)} / {t(row.kind === 'bulk' ? 'л' : 'шт.')}{!row.is_active && ` · ${t('Неактивен')}`}</p>
-          </div>
-          <div className="form-actions">
-            {can('update') && <button className="secondary-button" type="button" onClick={() => open({ mode: 'edit', id: row.id })}>{t('Редактировать')}</button>}
-          </div>
-        </article>)}
-        {!data.products.length && <p className="empty-state">{t('Нет записей')}</p>}
-      </div>}
+      {data && section === 'buyers' && <BuyerDirectory buyers={data.buyers} formatBalance={money}
+        onOpenBalance={(id) => open({ mode: 'balance', id })} onEdit={editDirectoryRecord} />}
+      {data && section === 'products' && <ProductDirectory products={data.products} formatPrice={money}
+        onEdit={editDirectoryRecord} />}
     </section>
     {modal?.mode === 'edit' && <Editor mode={section} record={record} data={data} close={close} run={(path, body, method, after) => run(path, body, method, section === 'deals' ? (result) => open({ mode: 'deal', id: result.id }) : after)} busy={busy} error={error} canUpdate={can('update')} />}
     {modal?.mode === 'deal' && record && <DealDetails deal={record} data={data} run={run} busy={busy} error={error} clearError={() => setError('')} close={close} canUpdate={can('update')} />}
