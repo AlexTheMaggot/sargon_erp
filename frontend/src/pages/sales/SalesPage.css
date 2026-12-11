@@ -88,6 +88,67 @@ button.sales-card:focus-visible { outline: 2px solid #047857; outline-offset: 2p
 }
 .sales-page .form-actions { margin: 0; flex-wrap: wrap; }
 
+.sales-buyers {
+  display: grid;
+  gap: 10px;
+}
+
+.sales-buyers-panel {
+  min-width: 0;
+  border: 1px solid #c9ded4;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.sales-buyer-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 3fr) minmax(0, 2fr);
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+
+.sales-buyers-panel[data-can-edit="true"] .sales-buyer-grid {
+  grid-template-columns: minmax(0, 4fr) minmax(0, 3fr) minmax(0, 2fr) minmax(0, 2fr);
+}
+
+.sales-buyer-columns {
+  border-radius: 11px 11px 0 0;
+  background: #e8f3ed;
+  color: #164d36;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.sales-buyer-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sales-buyer-row { border-top: 1px solid #e4eee8; }
+.sales-buyer-row:focus-within { background: #f5faf7; }
+
+.sales-buyer-identity {
+  display: grid;
+  gap: 3px;
+}
+
+.sales-buyer-identity :is(span, small), .sales-buyer-address {
+  color: #456457;
+  font-size: 0.875rem;
+}
+
+.sales-buyer-row button {
+  justify-self: start;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.sales-buyer-balance { font-variant-numeric: tabular-nums; }
+.sales-buyer-balance span { display: none; }
+
 .modal-card.sales-dialog {
   max-height: calc(100dvh - 48px);
   overscroll-behavior-y: contain;
@@ -196,6 +257,29 @@ button.sales-card:focus-visible { outline: 2px solid #047857; outline-offset: 2p
 
 @media (max-width: 1020px) {
   .sales-board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 760px) {
+  .sales-buyers-panel {
+    border: 0;
+    background: transparent;
+  }
+
+  .sales-buyer-columns { display: none; }
+  .sales-buyer-list { display: grid; gap: 8px; }
+
+  .sales-buyers-panel .sales-buyer-row,
+  .sales-buyers-panel[data-can-edit="true"] .sales-buyer-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 8px;
+    border: 1px solid #c9ded4;
+    border-radius: 10px;
+    background: #fff;
+  }
+
+  .sales-buyer-identity, .sales-buyer-address { grid-column: 1 / -1; }
+  .sales-buyer-balance span { display: block; font-size: 0.75rem; }
+  .sales-buyer-row .sales-buyer-edit { justify-self: end; }
 }
 
 @media (max-width: 560px) {

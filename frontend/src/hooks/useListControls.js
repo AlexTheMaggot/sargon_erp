@@ -6,7 +6,11 @@ function normalizeSearchText(value) {
   return String(value ?? '').toLowerCase().trim()
 }
 
-export function useListControls(items, getSearchText, pageSize = DEFAULT_PAGE_SIZE) {
+function searchTextMatcher(query) {
+  return (text) => normalizeSearchText(text).includes(query)
+}
+
+export function useListControls(items, getSearchText, pageSize = DEFAULT_PAGE_SIZE, createMatcher = searchTextMatcher) {
   const [searchQuery, setSearchQuery] = useState('')
   const [currentPage, setCurrentPage] = useState(1)
   const normalizedQuery = normalizeSearchText(searchQuery)
@@ -16,8 +20,9 @@ export function useListControls(items, getSearchText, pageSize = DEFAULT_PAGE_SI
       return items
     }
 
-    return items.filter((item) => normalizeSearchText(getSearchText(item)).includes(normalizedQuery))
-  }, [getSearchText, items, normalizedQuery])
+    const matchesSearch = createMatcher(normalizedQuery)
+    return items.filter((item) => matchesSearch(getSearchText(item)))
+  }, [createMatcher, getSearchText, items, normalizedQuery])
 
   const pageCount = Math.max(1, Math.ceil(filteredItems.length / pageSize))
   const safeCurrentPage = Math.min(currentPage, pageCount)

@@ -4,6 +4,7 @@ import { DashboardShell } from '../../components/Layout/DashboardShell'
 import { Modal } from '../../components/Modal/Modal'
 import { emptySalesForms, salesModule, salesStages, salesTerms } from '../../constants/sales'
 import { formatNumber, getLocale, t } from '../../i18n/core'
+import { BuyerDirectory } from './BuyerDirectory'
 import { BuyerSearch } from './BuyerSearch.jsx'
 import { SalesSearch } from './SalesSearch'
 import './SalesPage.css'
@@ -327,23 +328,19 @@ export function SalesPage({ onLogout, page, token, user }) {
       {loadError && <p className="auth-error" role="alert">{t(loadError)}</p>}
       {!data && !loadError && <p className="empty-state">{t('Загрузка…')}</p>}
       {data && section === 'deals' && <Board deals={data.deals} open={(id) => open({ mode: 'deal', id })} />}
-      {data && section !== 'deals' && <div className="sales-directory">
-        {data[section].map((row) => <article className="sales-record" key={row.id}>
+      {data && section === 'buyers' && <BuyerDirectory buyers={data.buyers} canUpdate={Boolean(can('update'))}
+        formatBalance={money} open={open} />}
+      {data && section === 'products' && <div className="sales-directory">
+        {data.products.map((row) => <article className="sales-record" key={row.id}>
           <div>
             <strong>{row.name}</strong>
-            {section === 'buyers' && <>
-              {[row.phone, row.address].filter(Boolean).length > 0 && <p>{[row.phone, row.address].filter(Boolean).join(' · ')}</p>}
-              {(!row.phone || !row.address) && <p>{t('Заполните телефон и адрес')}</p>}
-              <p>{t('Баланс покупателя')}: {money(row.balance)}</p>
-            </>}
-            {section === 'products' && <p>{t(modes[row.kind])} · {money(row.price)} / {t(row.kind === 'bulk' ? 'л' : 'шт.')}{!row.is_active && ` · ${t('Неактивен')}`}</p>}
+            <p>{t(modes[row.kind])} · {money(row.price)} / {t(row.kind === 'bulk' ? 'л' : 'шт.')}{!row.is_active && ` · ${t('Неактивен')}`}</p>
           </div>
           <div className="form-actions">
-            {section === 'buyers' && <button type="button" onClick={() => open({ mode: 'balance', id: row.id })}>{t('Баланс покупателя')}</button>}
             {can('update') && <button className="secondary-button" type="button" onClick={() => open({ mode: 'edit', id: row.id })}>{t('Редактировать')}</button>}
           </div>
         </article>)}
-        {!data[section].length && <p className="empty-state">{t('Нет записей')}</p>}
+        {!data.products.length && <p className="empty-state">{t('Нет записей')}</p>}
       </div>}
     </section>
     {modal?.mode === 'edit' && <Editor mode={section} record={record} data={data} close={close} run={(path, body, method, after) => run(path, body, method, section === 'deals' ? (result) => open({ mode: 'deal', id: result.id }) : after)} busy={busy} error={error} canUpdate={can('update')} />}

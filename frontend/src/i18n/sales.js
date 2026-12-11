@@ -14,6 +14,8 @@ export const salesMessages = {
   'Каталог продаж': 'Savdo katalogi',
   'Покупатели': 'Xaridorlar',
   'Покупатель': 'Xaridor',
+  'Список покупателей': 'Xaridorlar ro‘yxati',
+  'Поиск по имени, названию, телефону, адресу или ИНН': 'Ism, nom, telefon, manzil yoki STIR bo‘yicha qidirish',
   'Поиск по имени, названию, телефону или адресу': 'Ism, nom, telefon yoki manzil bo‘yicha qidirish',
   'Покупатели не найдены.': 'Xaridorlar topilmadi.',
   'Новый покупатель': 'Yangi xaridor',
