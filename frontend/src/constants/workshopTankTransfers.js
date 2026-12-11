@@ -12,6 +12,12 @@ export const workshopTankTransfers = [
     description: 'Полностью слить выбранный ресивер №2, №3 или №4 в бак сырой веретенки.',
   },
   {
+    kind: 'receiving_tank', path: '/processing/receiver-reject-drain', moduleCode: 'receiver-reject-drain',
+    endpoint: 'receiver-to-receiving-tank', movementType: 'receiver_to_receiving_tank', receiver: true,
+    label: 'Слив бракованной партии из ресивера', tankLabel: 'Бак отработки', productName: 'Отработанное масло',
+    description: 'Полностью слить бракованную партию из закрытого ресивера в выбранный бак отработки.',
+  },
+  {
     kind: 'nigrol_tank', path: '/processing/nigrol-loading', moduleCode: 'nigrol-loading',
     endpoint: 'workshop-to-nigrol-tank', movementType: 'reactor_to_nigrol_tank',
     label: 'Отгрузка нигрола', tankLabel: 'Бак нигрола', productName: 'Нигрол',

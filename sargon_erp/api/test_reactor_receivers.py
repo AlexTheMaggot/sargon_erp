@@ -8,13 +8,14 @@ from django.db import close_old_connections
 from django.test import Client, TestCase, TransactionTestCase
 
 from .auth import create_access_token
-from .models import AccessGroup, ContainerMeasurement, GroupModuleAccess, MaterialMovement, Module, Permission, ProductionContainer, ReceiverRun, UserProfile
+from .models import AccessGroup, ContainerMeasurement, GroupModuleAccess, MaterialMovement, Module, Permission, ProductionContainer, RawMaterialReceipt, ReceiverRun, UserProfile
 
 
 RECEIVERS = '/api/processing/receiver-runs/'
 LOAD = '/api/processing/movements/boiler-to-workshop/'
 DIESEL = '/api/processing/movements/workshop-to-raw-diesel-tank/'
 SPINDLE = '/api/processing/movements/workshop-to-raw-spindle-tank/'
+REJECT = '/api/processing/movements/receiver-to-receiving-tank/'
 NIGROL = '/api/processing/movements/workshop-to-nigrol-tank/'
 RECONCILIATION = '/api/processing/container-reconciliations/'
 
@@ -29,6 +30,7 @@ class ReactorFixture:
         self.diesel = self.make_equipment('raw_diesel_tank', 991)
         self.spindle = self.make_equipment('raw_spindle_tank', 991)
         self.nigrol = self.make_equipment('nigrol_tank', 991)
+        self.receiving = self.make_equipment('receiving_tank', 991, 20)
 
     def make_equipment(self, kind, number, volume=0):
         return ProductionContainer.objects.create(kind=kind, number=number, system_code=f'test-{kind}-{number}',
@@ -137,6 +139,103 @@ class ReactorReceiverTests(ReactorFixture, TestCase):
         self.assertEqual(first.json()['receiver_run_id'], run_id)
         self.assertEqual(self.state()['receivers'][0]['run']['status'], 'drained')
 
+    def test_any_receiver_can_return_to_selected_tank_without_counting_as_receipt(self):
+        loading = self.load()
+        other_tank = self.make_equipment('receiving_tank', 992)
+        payload = {'destination_tank_id': other_tank.pk, 'volume_liters': '8.125'}
+        for number in (1, 2, 3, 4):
+            with self.subTest(number=number):
+                run_id = self.open_and_close(number, loading)
+                self.assertIn(run_id, [item['id'] for item in self.client.get(REJECT, **self.headers).json()['items']])
+                response = self.post(REJECT, {**payload, 'receiver_run_id': run_id})
+                self.assertEqual(response.status_code, 201, response.content)
+                self.assertEqual(response.json()['receiver_run_id'], run_id)
+                self.assertEqual(response.json()['destination'], other_tank.display_name)
+                self.assertEqual(response.json()['created_by'], self.admin.username)
+                self.assertTrue(response.json()['moved_at'])
+                self.assertEqual(self.drain(number, run_id).status_code, 409)
+                self.assertEqual(self.state()['receivers'][number - 1]['run']['status'], 'drained')
+        self.assertEqual(self.client.get(REJECT, **self.headers).json()['items'], [])
+        overview = self.client.get('/api/dashboard/overview/', **self.headers).json()
+        self.assertEqual(overview['receiving_tanks']['current_volume_liters'], '52.500')
+        self.assertEqual(overview['reception']['accepted_today_liters'], '0.000')
+        self.assertFalse(RawMaterialReceipt.objects.exists())
+        self.reactor.refresh_from_db()
+        self.assertEqual(self.reactor.current_volume_liters, 60)
+        self.assertEqual(self.receiver(2, loading).status_code, 201)
+        journal = self.client.get('/api/processing/journal/', {
+            'movement_type': MaterialMovement.TYPE_RECEIVER_TO_RECEIVING_TANK,
+        }, **self.headers).json()
+        self.assertEqual(journal['total'], 4)
+        self.assertEqual(journal['items'][0]['product_name'], 'Отработанное масло')
+
+    def test_return_rejects_open_drained_and_invalid_tank_then_replays_same_request(self):
+        loading = self.load()
+        run_id = self.receiver(1, loading).json()['id']
+        payload = {'receiver_run_id': run_id, 'destination_tank_id': self.receiving.pk, 'volume_liters': '8'}
+        self.assertEqual(self.post(REJECT, payload).status_code, 409)
+        self.assertEqual(self.receiver(1, loading, run_id=run_id).status_code, 200)
+        self.assertEqual(self.post(REJECT, {**payload, 'volume_liters': '180.001'}).status_code, 400)
+        self.assertEqual(self.post(REJECT, {**payload, 'destination_tank_id': self.diesel.pk}).status_code, 400)
+        inactive = self.make_equipment('receiving_tank', 992)
+        inactive.is_active = False
+        inactive.save(update_fields=['is_active'])
+        self.assertEqual(self.post(REJECT, {**payload, 'destination_tank_id': inactive.pk}).status_code, 400)
+        self.assertEqual(self.state()['receivers'][0]['run']['status'], 'waiting')
+        key = str(uuid4())
+        first = self.post(REJECT, {**payload, 'idempotency_key': key})
+        self.assertEqual(first.status_code, 201, first.content)
+        replay = self.post(REJECT, {**payload, 'idempotency_key': key})
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay.json()['id'], first.json()['id'])
+        self.assertEqual(self.post(REJECT, payload).status_code, 409)
+        normal_run = self.open_and_close(2, loading)
+        self.assertEqual(self.drain(2, normal_run).status_code, 201)
+        self.assertEqual(self.post(REJECT, {**payload, 'receiver_run_id': normal_run}).status_code, 409)
+        self.receiving.refresh_from_db()
+        self.assertEqual(self.receiving.current_volume_liters, 28)
+
+    def test_return_can_be_reversed_before_tank_is_used(self):
+        run_id = self.open_and_close(1, self.load())
+        payload = {'receiver_run_id': run_id, 'destination_tank_id': self.receiving.pk, 'volume_liters': '8'}
+        first = self.post(REJECT, payload).json()
+        reversed_return = self.post(f"/api/processing/movements/{first['id']}/compensate/", {'reason': 'Неверный бак'})
+        self.assertEqual(reversed_return.status_code, 201, reversed_return.content)
+        self.receiving.refresh_from_db()
+        self.assertEqual(self.receiving.current_volume_liters, 20)
+        self.assertEqual(self.state()['receivers'][0]['run']['status'], 'waiting')
+        second = self.post(REJECT, payload).json()
+        reloaded = self.post('/api/processing/movements/tank-to-boiler/', {
+            'source_tank_id': self.receiving.pk, 'destination_boiler_id': self.boiler.pk, 'volume_liters': '1',
+        })
+        self.assertEqual(reloaded.status_code, 201, reloaded.content)
+        denied = self.post(f"/api/processing/movements/{second['id']}/compensate/", {'reason': 'После загрузки'})
+        self.assertEqual(denied.status_code, 400)
+        self.assertIn('уже загружали котёл', denied.json()['detail'])
+
+    def test_reject_drain_permission_only_grants_receiving_tank_reference_data(self):
+        run_id = self.open_and_close(1, self.load())
+        operator = get_user_model().objects.create_user('reject-outlet-operator')
+        group = AccessGroup.objects.create(name='Только слив брака')
+        UserProfile.objects.filter(user=operator).update(group=group)
+        access = GroupModuleAccess.objects.create(group=group, module=Module.objects.get(code='receiver-reject-drain'))
+        access.permissions.add(Permission.objects.get(code='view'))
+        headers = self.authorization(operator)
+        tank_path = '/api/processing/receiving-tanks/'
+        tanks = self.client.get(tank_path, **headers)
+        self.assertEqual(tanks.status_code, 200)
+        receiving = next(tank for tank in tanks.json()['items'] if tank['id'] == self.receiving.pk)
+        self.assertEqual(receiving['free_volume_liters'], '180.000')
+        self.assertNotIn('capacity_liters', receiving)
+        self.assertEqual(self.client.get(REJECT, **headers).json()['items'][0]['id'], run_id)
+        for path in (RECEIVERS, DIESEL, SPINDLE, '/api/raw-material/receipts/'):
+            self.assertEqual(self.client.get(path, **headers).status_code, 403)
+        payload = {'receiver_run_id': run_id, 'destination_tank_id': self.receiving.pk, 'volume_liters': '8'}
+        self.assertEqual(self.post(REJECT, payload, headers).status_code, 403)
+        access.permissions.add(Permission.objects.get(code='create'))
+        self.assertEqual(self.post(REJECT, payload, headers).status_code, 201)
+        self.assertEqual(self.post(tank_path, {'number': 6, 'capacity_liters': 100}, headers).status_code, 403)
+
     def test_last_actual_remains_unchanged_by_loading_nigrol_and_late_drain(self):
         loading = self.load()
         run_id = self.open_and_close(1, loading)
@@ -196,6 +295,27 @@ class ReactorReceiverTests(ReactorFixture, TestCase):
 
 
 class ConcurrentReceiverTests(ReactorFixture, TransactionTestCase):
+    def test_return_and_normal_drain_cannot_both_credit_tanks(self):
+        run_id = self.open_and_close(1, self.load())
+        barrier = Barrier(2)
+
+        def send(path, tank_id):
+            close_old_connections()
+            try:
+                barrier.wait(timeout=10)
+                payload = {'receiver_run_id': run_id, 'destination_tank_id': tank_id, 'volume_liters': '10'}
+                return self.post(path, payload, client=Client()).status_code
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            outcomes = [executor.submit(send, REJECT, self.receiving.pk), executor.submit(send, DIESEL, self.diesel.pk)]
+            self.assertEqual(sorted(result.result() for result in outcomes), [201, 409])
+        self.receiving.refresh_from_db()
+        self.diesel.refresh_from_db()
+        self.assertEqual(self.receiving.current_volume_liters + self.diesel.current_volume_liters, 30)
+        self.assertEqual(MaterialMovement.objects.filter(receiver_run_id=run_id, is_compensated=False).count(), 1)
+
     def test_repeat_open_requests_produce_one_timed_record(self):
         loading = self.load()
         payload = {'reactor_id': self.reactor.pk, 'number': 1, 'loading_id': loading,

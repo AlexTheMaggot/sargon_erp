@@ -242,8 +242,10 @@ class SandMixerBentoniteMigrationTests(TransactionTestCase):
             document=document, warehouse=warehouse, item=item, movement_type='issue',
             quantity_delta=-1, unit_cost=3, total_value_delta=-3,
         )
-        MigrationExecutor(connection).migrate([SAND_MIXER_MIGRATION])
-        saved = WarehouseDocument.objects.get(pk=document.pk)
+        executor = MigrationExecutor(connection)
+        executor.migrate([SAND_MIXER_MIGRATION])
+        migrated_models = executor.loader.project_state([SAND_MIXER_MIGRATION]).apps
+        saved = migrated_models.get_model('api', 'WarehouseDocument').objects.get(pk=document.pk)
         self.assertEqual(saved.production_target, WarehouseDocument.TARGET_BENTONITE_FILTER)
         self.assertEqual(saved.production_filter_id, equipment.pk)
         self.assertIsNone(saved.production_mixer_id)

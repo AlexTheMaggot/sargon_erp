@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { DashboardShell } from '../../components/Layout/DashboardShell'
 import { ListControls } from '../../components/ListControls/ListControls'
 import { DeleteConfirmModal, Modal as OperationsModal } from '../../components/Modal/Modal'
+import { SearchableSupplierSelect } from '../../components/SupplierSearch/SearchableSupplierSelect'
 import { emptyLaboratoryAnalysisForm, emptyReceiptForm } from '../../constants/forms'
 import { useListControls } from '../../hooks/useListControls'
 import { useOperationsCrud } from '../../hooks/useOperationsCrud'
@@ -67,67 +68,6 @@ function batchStatusLabel(batch) {
     return t('Заполнен, ожидает решения')
   }
   return t('Ожидает анализа')
-}
-
-function normalizeSearchText(value) {
-  return String(value ?? '').toLowerCase().trim()
-}
-
-function supplierSearchText(supplier) {
-  return [
-    supplier.company_name,
-    supplier.city?.name,
-    supplier.address,
-    supplier.phone,
-  ].join(' ')
-}
-
-function supplierOptionLabel(supplier) {
-  const cityName = supplier.city?.name || t('город не указан')
-  return `${supplier.company_name} · ${cityName}`
-}
-
-function SearchableSupplierSelect({ disabled, onChange, suppliers, value }) {
-  const [searchQuery, setSearchQuery] = useState('')
-  const normalizedQuery = normalizeSearchText(searchQuery)
-  const selectedSupplier = suppliers.find((supplier) => String(supplier.id) === String(value))
-  const filteredSuppliers = suppliers
-    .filter((supplier) => normalizeSearchText(supplierSearchText(supplier)).includes(normalizedQuery))
-    .slice(0, 5)
-
-  function handleSupplierSelect(supplier) {
-    onChange(supplier.id)
-    setSearchQuery(supplier.company_name)
-  }
-
-  return (
-    <div className="searchable-select">
-      <label>
-        <span>{t('Поставщик')}</span>
-        <input
-          disabled={disabled}
-          placeholder={t('Слепой поиск по поставщику, городу, адресу или телефону')}
-          type="search"
-          value={searchQuery}
-          onChange={(event) => setSearchQuery(event.target.value)}
-        />
-      </label>
-      {selectedSupplier && <p className="selected-supplier">{t('Выбран: ')}{supplierOptionLabel(selectedSupplier)}</p>}
-      {!disabled && !selectedSupplier && <p className="select-hint">{t('Выберите поставщика из результатов поиска.')}</p>}
-      {!disabled && normalizedQuery.length >= 3 && (
-        <div className="supplier-results">
-          {filteredSuppliers.map((supplier) => (
-            <button key={supplier.id} type="button" onClick={() => handleSupplierSelect(supplier)}>
-              <strong>{supplier.company_name}</strong>
-              <span>{supplier.city?.name || t('Город не указан')} · {supplier.address || t('Адрес не указан')} · {supplier.phone || t('Телефон не указан')}</span>
-            </button>
-          ))}
-          {!filteredSuppliers.length && <p className="select-hint">{t('Поставщики не найдены.')}</p>}
-        </div>
-      )}
-      {!disabled && normalizedQuery.length > 0 && normalizedQuery.length < 3 && <p className="select-hint">{t('Введите минимум 3 символа для поиска.')}</p>}
-    </div>
-  )
 }
 
 function SelectedSupplierCard({ supplier }) {

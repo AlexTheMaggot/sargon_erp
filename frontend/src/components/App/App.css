@@ -165,7 +165,8 @@ textarea {
   transition: border-color 180ms ease, box-shadow 180ms ease, outline-color 180ms ease;
 }
 
-.auth-form select {
+.auth-form select,
+.sales-dialog select {
   -webkit-appearance: none;
   appearance: none;
   min-width: 0;
@@ -177,7 +178,9 @@ textarea {
 }
 
 @media (forced-colors: active) {
-  .auth-form select {
+  .auth-form select,
+  .sales-dialog select {
+    -webkit-appearance: auto;
     appearance: auto;
     padding-inline-end: 14px;
     background-image: none;
@@ -246,6 +249,8 @@ button:disabled {
 }
 
 .dashboard-page {
+  --dashboard-content-width: 1180px;
+  --dashboard-header-padding: 12px;
   animation: page-enter 360ms ease both;
   min-height: 100vh;
   padding: 28px;
@@ -258,13 +263,13 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 14px;
-  max-width: 1180px;
+  max-width: var(--dashboard-content-width);
   margin: 0 auto 24px;
   border: 1px solid #d6e3dc;
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.94);
   box-shadow: 0 10px 24px rgba(11, 74, 50, 0.06);
-  padding: 12px;
+  padding: var(--dashboard-header-padding);
   backdrop-filter: blur(14px);
 }
 

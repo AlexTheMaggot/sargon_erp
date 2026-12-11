@@ -1,10 +1,14 @@
 import { oilContainerConfig } from './oilFinishing'
 import { reconciliationModule, reconciliationPath } from './containerReconciliation'
 import { oilOperations, packagingOperations, recyclingOperations } from './productionWorkspace'
+import { salesModule, salesPages } from './sales'
+import { settlementsModule, settlementsPath, settlementsTitle } from './supplierSettlements'
 
 export const navItems = [
   { path: '/welcome', label: 'Обзор', moduleCode: 'dashboard' },
   { path: '/production', label: 'Производство', moduleCode: 'production-workspace' },
+  { label: 'Продажи', children: salesPages.map((page) => ({ ...page, moduleCode: salesModule })) },
+  { path: settlementsPath, label: settlementsTitle, moduleCode: settlementsModule },
   { path: '/knowledge', label: 'База знаний', moduleCode: 'knowledge-base' },
   {
     label: 'Переработка',

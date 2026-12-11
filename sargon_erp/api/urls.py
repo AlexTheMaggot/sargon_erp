@@ -5,6 +5,7 @@ from .reactor_processing import reactor_receivers_view
 from .views import login_view
 from .views import login_options_view
 from .views import me_view
+from .views import my_interface_language_view
 from .views import access_group_detail_view
 from .views import access_groups_view
 from .views import access_module_detail_view
@@ -42,6 +43,7 @@ from .views import raw_spindle_tanks_view
 from .views import nigrol_tanks_view
 from .views import workshop_to_raw_diesel_tank_movements_view
 from .views import workshop_to_raw_spindle_tank_movements_view
+from .views import receiver_to_receiving_tank_movements_view
 from .views import workshop_to_nigrol_tank_movements_view
 from .views import inventory_categories_view
 from .views import inventory_category_detail_view
@@ -67,9 +69,28 @@ from .views import knowledge_categories_view
 from .views import knowledge_category_detail_view
 from .views import knowledge_articles_view
 from .views import knowledge_article_detail_view
+from . import sales, supplier_settlements
 
 
 urlpatterns = [
+    path('supplier-settlements/', supplier_settlements.suppliers_view, name='supplier-settlements'),
+    path('supplier-settlements/<int:supplier_id>/', supplier_settlements.supplier_view, name='supplier-settlement-detail'),
+    path('supplier-settlements/<int:supplier_id>/batches/<int:batch_id>/cost/', supplier_settlements.cost_view, name='supplier-batch-cost'),
+    path('supplier-settlements/<int:supplier_id>/payments/', supplier_settlements.payment_view, name='supplier-payment'),
+    path('supplier-settlements/<int:supplier_id>/payments/<int:payment_id>/cancel/', supplier_settlements.cancel_payment_view, name='supplier-payment-cancel'),
+    path('sales/', sales.overview, name='sales-overview'),
+    path('sales/contacts/', sales.contact_view, name='sales-contacts'),
+    path('sales/contacts/<int:record_id>/', sales.contact_view, name='sales-contact-detail'),
+    path('sales/companies/', sales.company_view, name='sales-companies'),
+    path('sales/companies/<int:record_id>/', sales.company_view, name='sales-company-detail'),
+    path('sales/companies/<int:record_id>/payments/', sales.company_payments_view, name='sales-company-payments'),
+    path('sales/products/', sales.product_view, name='sales-products'),
+    path('sales/products/<int:record_id>/', sales.product_view, name='sales-product-detail'),
+    path('sales/deals/', sales.deal_view, name='sales-deals'),
+    path('sales/deals/<int:record_id>/', sales.deal_view, name='sales-deal-detail'),
+    path('sales/deals/<int:record_id>/payments/', sales.deal_payment_view, name='sales-deal-payments'),
+    path('sales/deals/<int:record_id>/ship/', sales.ship_view, name='sales-deal-ship'),
+    path('sales/deals/<int:record_id>/cancel/', sales.cancel_view, name='sales-deal-cancel'),
     path('knowledge/categories/', knowledge_categories_view, name='knowledge-categories'),
     path('knowledge/categories/<int:category_id>/', knowledge_category_detail_view, name='knowledge-category-detail'),
     path('knowledge/articles/', knowledge_articles_view, name='knowledge-articles'),
@@ -77,6 +98,7 @@ urlpatterns = [
     path('auth/login/', login_view, name='auth-login'),
     path('auth/login-options/', login_options_view, name='auth-login-options'),
     path('auth/me/', me_view, name='auth-me'),
+    path('auth/me/language/', my_interface_language_view, name='auth-me-language'),
     path('access/users/', access_users_view, name='access-users'),
     path('access/users/<int:user_id>/', access_user_detail_view, name='access-user-detail'),
     path('access/groups/', access_groups_view, name='access-groups'),
@@ -110,6 +132,7 @@ urlpatterns = [
     path('processing/movements/boiler-to-workshop/', boiler_to_workshop_movements_view, name='processing-boiler-to-workshop'),
     path('processing/movements/workshop-to-raw-diesel-tank/', workshop_to_raw_diesel_tank_movements_view, name='processing-workshop-to-raw-diesel-tank'),
     path('processing/movements/workshop-to-raw-spindle-tank/', workshop_to_raw_spindle_tank_movements_view, name='processing-workshop-to-raw-spindle-tank'),
+    path('processing/movements/receiver-to-receiving-tank/', receiver_to_receiving_tank_movements_view, name='processing-receiver-to-receiving-tank'),
     path('processing/movements/workshop-to-nigrol-tank/', workshop_to_nigrol_tank_movements_view, name='processing-workshop-to-nigrol-tank'),
     path('processing/movements/<int:movement_id>/compensate/', compensate_movement_view, name='processing-movement-compensate'),
     path('processing/journal/', processing_journal_view, name='processing-journal'),

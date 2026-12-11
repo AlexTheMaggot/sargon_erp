@@ -38,6 +38,9 @@ export const reactorReceiverMessages = {
   'Отметить открытие и закрытие ресиверов и перейти к сливу.': 'Resiverlarning ochilishi va yopilishini qayd etish hamda bo‘shatishga o‘tish.',
   'Полностью слить ресивер №1 в бак сырой солярки.': '№1 resiverni xom dizel yoqilg‘isi bakiga to‘liq bo‘shatish.',
   'Полностью слить выбранный ресивер №2, №3 или №4 в бак сырой веретенки.': 'Tanlangan №2, №3 yoki №4 resiverni xom veretyonka moyi bakiga to‘liq bo‘shatish.',
+  'Слив бракованной партии из ресивера': 'Yaroqsiz partiyani resiverdan bo‘shatish',
+  'Бак отработки': 'Ishlatilgan moy baki',
+  'Полностью слить бракованную партию из закрытого ресивера в выбранный бак отработки.': 'Yaroqsiz partiyani yopilgan resiverdan tanlangan ishlatilgan moy bakiga to‘liq bo‘shating.',
   'Отгрузить нигрол напрямую из реактора в отдельный бак.': 'Nigrolni reaktordan bevosita alohida bakka o‘tkazish.',
   'Отгрузка нигрола напрямую из реактора в отдельный бак.': 'Nigrolni reaktordan bevosita alohida bakka o‘tkazish.',
   'Учёт вместимости баков и остатков нигрола, поступившего из реакторов.': 'Baklar sig‘imi va reaktorlardan kelgan nigrol qoldiqlari hisobi.',
@@ -55,6 +58,7 @@ export const reactorReceiverMessages = {
   'Объём движения превышает вместимость реактора.': 'Harakat hajmi reaktor sig‘imidan katta.',
   'Нельзя отменить загрузку, по которой уже открывали ресивер.': 'Resiver ochilganidan keyin yuklashni bekor qilib bo‘lmaydi.',
   'Нельзя отменить слив, если ресивер уже открывался снова или реактор отключён.': 'Resiver qayta ochilgan yoki reaktor o‘chirilgan bo‘lsa, bo‘shatishni bekor qilib bo‘lmaydi.',
+  'Нельзя отменить возврат: из этого бака уже загружали котёл.': 'Qaytarishni bekor qilib bo‘lmaydi: bu bakdan qozonga moy yuklangan.',
   'Перед отключением реактора закройте и слейте его ресиверы.': 'Reaktorni o‘chirishdan oldin resiverlarini yoping va bo‘shating.',
   'Отмена старых движений цеха недоступна после перехода на реакторы и ресиверы.': 'Reaktor va resiverlar hisobiga o‘tilgach, sexning eski harakatlarini bekor qilib bo‘lmaydi.',
 }

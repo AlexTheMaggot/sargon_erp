@@ -20,10 +20,10 @@ export const oilFinishingForms = {
     fieldPrompts: { source: 'Выберите химический миксер', destination: 'Выберите песочный миксер' },
   },
   'sand-mixer-diesel-drain': {
-    title: 'Прямой слив солярки из песочного миксера',
-    sources: ['finishing_mixer'], destinations: ['finished_diesel_tank'], movementType: 'sand_mixer_direct_diesel',
-    directDiesel: true,
-    fieldPrompts: { source: 'Выберите песочный миксер', destination: 'Выберите бак готовой солярки' },
+    title: 'Слив солярки из вакуумного расширителя',
+    sources: [], destinations: ['finished_diesel_tank'], movementType: 'vacuum_expander_diesel_drain',
+    fromExpander: true,
+    fieldPrompts: { destination: 'Выберите бак готовой солярки' },
   },
   'finished-product-loading': {
     title: 'Перелив через финишный фильтр',

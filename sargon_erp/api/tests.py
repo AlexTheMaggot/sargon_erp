@@ -7,6 +7,7 @@ from django.contrib.auth import get_user_model
 from django.db import close_old_connections
 from django.test import Client, TestCase, TransactionTestCase
 from django.utils import timezone
+from django.utils.crypto import get_random_string
 
 from .auth import create_access_token
 from .models import (
@@ -82,6 +83,57 @@ class LoginOptionsTests(TestCase):
                 response = getattr(self.client, method)('/api/auth/login-options/')
                 self.assertEqual(response.status_code, 405)
                 self.assertEqual(response.headers['Allow'], 'GET')
+
+
+class InterfaceLanguageTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        user_model = get_user_model()
+        cls.password = get_random_string(32)
+        cls.user = user_model.objects.create_user('language-user', password=cls.password)
+        cls.other_user = user_model.objects.create_user('another-language-user')
+
+    def setUp(self):
+        self.headers = {'HTTP_AUTHORIZATION': f'Bearer {create_access_token(self.user)}'}
+        self.path = '/api/auth/me/language/'
+
+    def test_preference_persists_and_is_specific_to_the_current_user(self):
+        before = self.client.get('/api/auth/me/', **self.headers).json()['user']
+        self.assertIsNone(before['interface_language'])
+
+        for language in ('uz', 'ru'):
+            response = self.client.patch(self.path, {'interface_language': language}, content_type='application/json', **self.headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), {'interface_language': language})
+            current = self.client.get('/api/auth/me/', **self.headers).json()['user']
+            self.assertEqual(current, {**before, 'interface_language': language})
+        login = Client().post('/api/auth/login/', {
+            'username': self.user.username,
+            'password': self.password,
+        }, content_type='application/json')
+        self.assertEqual(login.status_code, 200)
+        self.assertEqual(login.json()['user']['interface_language'], 'ru')
+        self.assertEqual(UserProfile.objects.get(user=self.other_user).interface_language, '')
+
+    def test_anonymous_and_inactive_users_cannot_save(self):
+        data = {'interface_language': 'uz'}
+        self.assertEqual(self.client.patch(self.path, data, content_type='application/json').status_code, 401)
+        self.user.is_active = False
+        self.user.save(update_fields=['is_active'])
+        self.assertEqual(self.client.patch(self.path, data, content_type='application/json', **self.headers).status_code, 401)
+        self.assertEqual(UserProfile.objects.get(user=self.user).interface_language, '')
+
+    def test_unsupported_language_and_foreign_account_field_are_rejected(self):
+        for data in (
+            {'interface_language': 'en'},
+            {'interface_language': ['uz']},
+            {'interface_language': None},
+            {'interface_language': 'uz', 'user_id': self.other_user.pk},
+        ):
+            with self.subTest(data=data):
+                response = self.client.patch(self.path, data, content_type='application/json', **self.headers)
+                self.assertEqual(response.status_code, 400)
+        self.assertFalse(UserProfile.objects.exclude(interface_language='').exists())
 
 
 class ProductionAccountingTests(TestCase):

@@ -24,7 +24,7 @@ class ShiftSupervisorTests(TestCase):
         read_only = {'used-oil-processing', 'production-workspace'}
         operations = {
             'boiler-loading', 'chemical-mixer-loading', 'workshop-loading',
-            'raw-diesel-tank-loading', 'raw-spindle-tank-loading', 'finishing-mixer-loading',
+            'raw-diesel-tank-loading', 'raw-spindle-tank-loading', 'receiver-reject-drain', 'finishing-mixer-loading',
             'nigrol-loading', 'reactor-receivers',
             'bentonite-loading', 'chemical-mixer-reagents', 'chemical-mixer-discharges', 'finished-product-loading',
             'sand-mixer-discharges', 'sand-mixer-diesel-drain',
@@ -52,6 +52,7 @@ class ShiftSupervisorTests(TestCase):
             '/api/processing/workshops/', '/api/processing/raw-diesel-tanks/', '/api/processing/raw-spindle-tanks/',
             '/api/processing/nigrol-tanks/',
             '/api/processing/receiver-runs/',
+            '/api/processing/movements/receiver-to-receiving-tank/',
             '/api/warehouse/production-loadings/bentonite_mixer/reference-data/',
             '/api/warehouse/production-loadings/bentonite_mixer/',
             *(f'/api/processing/oil-containers/{path}/' for path in OIL_CONTAINER_PATHS),
@@ -66,6 +67,7 @@ class ShiftSupervisorTests(TestCase):
             '/api/processing/sand-mixer-discharges/',
             '/api/processing/movements/boiler-to-workshop/',
             '/api/processing/movements/workshop-to-raw-diesel-tank/', '/api/processing/movements/workshop-to-raw-spindle-tank/',
+            '/api/processing/movements/receiver-to-receiving-tank/',
             '/api/processing/movements/workshop-to-nigrol-tank/',
             '/api/processing/receiver-runs/',
             '/api/warehouse/production-loadings/bentonite_mixer/',

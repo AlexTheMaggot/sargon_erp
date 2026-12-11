@@ -1,0 +1,145 @@
+.settlement-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  max-width: var(--dashboard-content-width);
+  margin-inline: auto;
+}
+
+.page-title.settlement-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: var(--dashboard-header-padding);
+}
+
+.settlement-heading h1,
+.settlement-panel h2,
+.settlement-panel p,
+.settlement-fields p {
+  margin: 0;
+}
+
+.settlement-panel,
+.settlement-fields {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.settlement-fields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.settlement-filters label,
+.settlement-fields > label {
+  display: grid;
+  gap: 4px;
+}
+
+.settlement-select {
+  max-width: 460px;
+  overflow-wrap: anywhere;
+}
+
+.settlement-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+  gap: 10px;
+}
+
+.settlement-metrics article {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.settlement-metrics strong {
+  font-size: 1.35rem;
+}
+
+.settlement-filters,
+.settlement-report {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+}
+
+.settlement-incomplete {
+  padding: 8px;
+  border-radius: 8px;
+  background: #fff3d8;
+  color: #793d0b;
+}
+
+.settlement-table {
+  overflow-x: auto;
+}
+
+.settlement-table table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+}
+
+.settlement-table :is(th, td) {
+  padding: 8px;
+  white-space: nowrap;
+  text-align: start;
+  border-bottom: 1px solid rgba(99, 145, 119, 0.25);
+}
+
+.settlement-payment {
+  border-bottom: 1px solid rgba(99, 145, 119, 0.25);
+}
+
+.settlement-payment summary {
+  padding: 8px 0;
+  cursor: pointer;
+}
+
+.settlement-payment summary span {
+  margin-inline-start: 8px;
+}
+
+.settlement-payment-detail,
+.settlement-targets {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 8px;
+  overflow-wrap: anywhere;
+}
+
+.settlement-payment-detail ul {
+  margin: 0;
+}
+
+.settlement-targets {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid #cde0d7;
+  border-radius: 8px;
+}
+
+.settlement-targets label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settlement-targets input[type="checkbox"] {
+  width: auto;
+}
+
+.settlement-dialog {
+  max-height: calc(100dvh - 40px);
+}

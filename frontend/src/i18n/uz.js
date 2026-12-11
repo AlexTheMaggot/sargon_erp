@@ -8,10 +8,14 @@ import { oilManufacturingMessages } from './oilManufacturing.js'
 import { accessMessages } from './accessMessages.js'
 import { productionWorkspaceMessages } from './productionWorkspace.js'
 import { reactorReceiverMessages } from './reactorReceivers.js'
+import { salesMessages } from './sales.js'
+import { supplierSettlementMessages } from './supplierSettlements.js'
 
 export const uzMonths = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr']
 
 export const uzMessages = {
+  ...salesMessages,
+  ...supplierSettlementMessages,
   'Нигрол': 'Nigrol',
   'Бак нигрола': 'Nigrol baki',
   'Бак нигрола №{0}': 'Nigrol baki №{0}',
@@ -144,6 +148,7 @@ export const uzMessages = {
   'Название склада обязательно.': 'Ombor nomi majburiy.',
   'Не удалось создать запись.': 'Yozuvni yaratib bo‘lmadi.',
   'Не удалось сохранить запись.': 'Yozuvni saqlab bo‘lmadi.',
+  'Не удалось сохранить язык интерфейса. Повторите попытку.': 'Interfeys tilini saqlab bo‘lmadi. Qayta urinib ko‘ring.',
   'Недостаточный остаток позиции «{0}» на складе «{1}».': '«{1}» omborida «{0}» pozitsiyasi qoldig‘i yetarli emas.',
   'Неизвестный тип складского документа.': 'Ombor hujjati turi noma’lum.',
   'Некорректная дата документа.': 'Hujjat sanasi noto‘g‘ri.',

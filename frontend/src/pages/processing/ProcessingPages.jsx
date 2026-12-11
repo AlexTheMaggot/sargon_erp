@@ -799,6 +799,7 @@ export function ProcessingJournalPage({ onLogout, token, user }) {
               <option value="workshop_to_raw_spindle_tank">{t('Загрузка бака сырой веретенки')}</option>
               <option value="workshop_to_nigrol_tank">{t('Отгрузка нигрола (прежний маршрут)')}</option>
               {Object.values(oilFinishingForms).map((config) => <option key={config.movementType} value={config.movementType}>{t(config.title)}</option>)}
+              <option value="sand_mixer_direct_diesel">{t('Прямой слив солярки из песочного миксера')}</option>
               <option value="mixer_to_filter">{t('Загрузка финишного фильтра (прежний маршрут)')}</option>
               <option value="filter_to_finished_tank">{t('Загрузка бака готовой продукции (прежний маршрут)')}</option>
               <option value="boiler_to_chemical_mixer">{t('Загрузка химического миксера (прежний маршрут)')}</option>

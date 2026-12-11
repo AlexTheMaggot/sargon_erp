@@ -167,10 +167,11 @@ function WarehouseDocumentPage({ documentType, onLogout, token, user }) {
               <div className="entity-row warehouse-document-row" key={document.id}>
                 <div>
                   <strong>{document.number}</strong>
-                  <span>{formatDate(document.document_date)} · {document.source_warehouse?.name || document.supplier?.company_name || t('Инвентаризация')}{document.destination_warehouse ? ` → ${document.destination_warehouse.name}` : ''}</span>
+                  <span>{formatDate(document.document_date)} · {document.source_warehouse?.name || document.supplier?.company_name || t(document.cost_incomplete ? 'Фасовка для продажи' : 'Инвентаризация')}{document.destination_warehouse ? ` → ${document.destination_warehouse.name}` : ''}</span>
                   <span>{document.lines.map((line) => `${line.item.name}: ${line.quantity} ${t(line.item.unit.symbol)}`).join('; ')}</span>
-                  {document.purpose && <span>{t('Назначение: ')}{document.production_target && document.purpose === document.production_target_label ? t(document.production_target_label) : document.purpose}</span>}
+                  {document.purpose && <span>{t('Назначение: ')}{document.sales_operation || (document.production_target && document.purpose === document.production_target_label) ? t(document.purpose) : document.purpose}</span>}
                   {document.production_equipment_name && <span>{t('Оборудование')}: {t(document.production_equipment_name)}</span>}
+                  {document.cost_incomplete && <span className="status-pill neutral">{t('Расчёт неполный')}</span>}
                 </div>
                 <div className="warehouse-document-actions">
                   <span className={`status-pill ${STATUS_CLASS[document.status] || 'neutral'}`}>{t(document.status_label)}</span>
@@ -179,7 +180,7 @@ function WarehouseDocumentPage({ documentType, onLogout, token, user }) {
                     {document.status === 'draft' && canCreate && <button className="danger-button" type="button" onClick={() => deleteDocument(document.id)}>{t('Удалить')}</button>}
                     {document.status === 'in_transit' && canConfirm && <button type="button" onClick={() => decideTransfer(document.id, 'confirm')}>{t('Принять')}</button>}
                     {document.status === 'in_transit' && canConfirm && <button className="danger-button" type="button" onClick={() => decideTransfer(document.id, 'reject')}>{t('Отклонить')}</button>}
-                    {user?.is_admin && ['posted', 'in_transit', 'completed'].includes(document.status) && <button className="danger-button" type="button" onClick={() => cancelDocument(document.id)}>{t('Отменить')}</button>}
+                    {user?.is_admin && !document.sales_operation && ['posted', 'in_transit', 'completed'].includes(document.status) && <button className="danger-button" type="button" onClick={() => cancelDocument(document.id)}>{t('Отменить')}</button>}
                   </div>
                 </div>
               </div>

@@ -26,7 +26,7 @@ export const recyclingOperations = [
     moduleCode: productionLoadingConfig[bentoniteLoadingTarget].moduleCode, group: 'finishing', icon: 'supply',
     description: 'Списать бентонит со склада на выбранный песочный миксер.' },
   { ...sandMixerDischarges, group: 'finishing', icon: 'tank' },
-  oilTransferOperation('sand-mixer-diesel-drain', 'finishing', 'tank', 'Зачислить солярку в готовый бак, минуя фильтр и не меняя остаток миксера.'),
+  oilTransferOperation('sand-mixer-diesel-drain', 'finishing', 'tank', 'Слить накопленную солярку в готовый бак мимо фильтра.'),
   oilTransferOperation('finished-product-loading', 'finishing', 'tank', 'Перелить масло из песочного миксера в готовый бак через общий фильтр.'),
 ]
 

@@ -1,4 +1,5 @@
 .language-switcher {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -26,6 +27,20 @@
 
 .language-switcher--flags {
   gap: 8px;
+}
+
+.language-switcher-error {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 1;
+  width: min(230px, 75vw);
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fff;
+  color: #991b1b;
 }
 
 .language-switcher--flags .language-flag-button {

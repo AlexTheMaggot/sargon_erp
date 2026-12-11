@@ -23,6 +23,7 @@ from django.utils.dateparse import parse_datetime
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_http_methods
 from django.views.decorators.http import require_POST
 
 from .auth import create_access_token
@@ -60,9 +61,9 @@ from .models import ProductionMaterialUsage
 from .models import OilGrade, OilManufacturingBatch
 from .oil_processing import OIL_FINISHING_STEPS, OIL_CONTAINER_PATHS
 from .oil_processing import LEGACY_MIXER_SNAPSHOT_PREFIX, SAND_MIXER_SNAPSHOT_PREFIX, container_snapshot_label
-from .oil_processing import active_finishing_filter, container_oil_product, lock_oil_line, oil_transfer_error, save_oil_balance
+from .oil_processing import active_finishing_filter, container_oil_product, lock_oil_line, oil_incoming_movement_types, oil_transfer_error, save_oil_balance
 from .reactor_processing import MODULE_CODE as MODULE_REACTOR_RECEIVERS
-from .reactor_processing import last_reactor_measurement, reactor_has_pending_receivers, reactor_outlet_view, reactors_overview
+from .reactor_processing import RECEIVER_NUMBERS, last_reactor_measurement, reactor_has_pending_receivers, reactor_outlet_view, reactors_overview
 
 
 MODULE_ACCESS = 'access'
@@ -76,6 +77,7 @@ MODULE_CHEMICAL_MIXER_LOADING = 'chemical-mixer-loading'
 MODULE_WORKSHOP_LOADING = 'workshop-loading'
 MODULE_RAW_DIESEL_TANK_LOADING = 'raw-diesel-tank-loading'
 MODULE_RAW_SPINDLE_TANK_LOADING = 'raw-spindle-tank-loading'
+MODULE_RECEIVER_REJECT_DRAIN = 'receiver-reject-drain'
 MODULE_NIGROL_LOADING = 'nigrol-loading'
 MODULE_BENTONITE_LOADING = 'bentonite-loading'
 MODULE_CHEMICAL_REAGENTS = 'chemical-mixer-reagents'
@@ -95,6 +97,7 @@ PROCESSING_FORM_MODULE_CODES = {
     MODULE_WORKSHOP_LOADING,
     MODULE_RAW_DIESEL_TANK_LOADING,
     MODULE_RAW_SPINDLE_TANK_LOADING,
+    MODULE_RECEIVER_REJECT_DRAIN,
     MODULE_NIGROL_LOADING,
     MODULE_BENTONITE_LOADING,
     MODULE_CHEMICAL_REAGENTS,
@@ -365,12 +368,14 @@ def _serialize_user(user):
 
 
 def _serialize_current_user(user):
+    profile, _ = UserProfile.objects.get_or_create(user=user)
     return {
         'id': user.pk,
         'username': user.get_username(),
         'is_admin': _is_admin(user),
         'access': _user_access_map(user),
         'start_path': _user_start_path(user),
+        'interface_language': profile.interface_language or None,
     }
 
 
@@ -575,7 +580,7 @@ def _require_processing_permission(request, module_code, permission_code=None):
 
 def _can_view_processing_container(user, kind):
     module_codes_by_kind = {
-        ProductionContainer.KIND_RECEIVING_TANK: [MODULE_BOILER_LOADING],
+        ProductionContainer.KIND_RECEIVING_TANK: [MODULE_BOILER_LOADING, MODULE_RECEIVER_REJECT_DRAIN],
         ProductionContainer.KIND_PREHEATING_BOILER: [MODULE_BOILER_LOADING, MODULE_WORKSHOP_LOADING],
         ProductionContainer.KIND_CHEMICAL_MIXER: [MODULE_CHEMICAL_MIXER_LOADING],
         ProductionContainer.KIND_PROCESSING_WORKSHOP: [
@@ -697,6 +702,8 @@ def _serialize_container(container, user, raw_material_options=False):
         base.update({
             'capacity_liters': str(container.capacity_liters), 'free_volume_liters': str(free_volume),
         })
+    if container.kind == ProductionContainer.KIND_RECEIVING_TANK and _has_permission(user, MODULE_RECEIVER_REJECT_DRAIN, PERMISSION_VIEW):
+        base['free_volume_liters'] = str(free_volume)
     if container.kind == ProductionContainer.KIND_NIGROL_TANK:
         base['product_name'] = 'Нигрол'
     base['oil_product'] = container_oil_product(container)
@@ -731,14 +738,14 @@ def _serialize_container(container, user, raw_material_options=False):
             ProductionContainer.KIND_RAW_SPINDLE_TANK: MaterialMovement.TYPE_RECEIVER_TO_RAW_SPINDLE_TANK,
             ProductionContainer.KIND_NIGROL_TANK: MaterialMovement.TYPE_REACTOR_TO_NIGROL_TANK,
         }
-        for config in OIL_FINISHING_STEPS.values():
-            for kind in config['destinations']:
-                loading_types[kind] = config['movement_type']
-        if container.kind in loading_types:
+        movement_types = oil_incoming_movement_types(container.kind)
+        if not movement_types and container.kind in loading_types:
+            movement_types = (loading_types[container.kind],)
+        if movement_types:
             base['recent_loadings'] = [
                 _serialize_movement(movement)
                 for movement in container.incoming_movements.filter(
-                    movement_type=loading_types[container.kind],
+                    movement_type__in=movement_types,
                 ).select_related('created_by').order_by('-moved_at', '-id')[:10]
             ]
     if container.kind == ProductionContainer.KIND_PROCESSING_WORKSHOP:
@@ -783,7 +790,10 @@ def _serialize_movement(movement):
         'is_compensated': movement.is_compensated,
         'compensates_id': movement.compensates_id,
         'can_compensate': (not movement.is_compensated and movement.compensates_id is None
-                           and movement.movement_type not in (*MaterialMovement.LEGACY_WORKSHOP_TYPES, *MaterialMovement.LEGACY_FILTER_TYPES)),
+                           and movement.movement_type not in (
+                               *MaterialMovement.LEGACY_WORKSHOP_TYPES, *MaterialMovement.LEGACY_FILTER_TYPES,
+                               *MaterialMovement.SALES_TYPES,
+                           )),
     }
 
 
@@ -1108,6 +1118,8 @@ def _compensate_movement(movement_id, user, reason):
         )
         if movement.is_compensated or movement.compensates_id is not None:
             return None, 'Movement has already been compensated or is itself a compensation.'
+        if movement.movement_type in MaterialMovement.SALES_TYPES:
+            return None, 'Движение связано с продажами и не отменяется отдельно.'
         if not reason.strip():
             return None, 'Compensation reason is required.'
         if movement.movement_type in (MaterialMovement.TYPE_BOILER_TO_CHEMICAL_MIXER, MaterialMovement.TYPE_CHEMICAL_MIXER_TO_WORKSHOP):
@@ -1134,14 +1146,15 @@ def _compensate_movement(movement_id, user, reason):
         compensation_destination_before = None
         compensation_destination_after = None
 
-        if movement.movement_type == MaterialMovement.TYPE_SAND_MIXER_DIRECT_DIESEL:
-            if source is None or destination is None or destination.current_volume_liters < movement.volume_liters:
+        if movement.movement_type in (MaterialMovement.TYPE_SAND_MIXER_DIRECT_DIESEL, MaterialMovement.TYPE_VACUUM_EXPANDER_DIESEL_DRAIN):
+            if destination is None or destination.current_volume_liters < movement.volume_liters:
                 return None, 'В баке готовой солярки недостаточно продукта для отмены.'
             compensation_source_before = destination.current_volume_liters
             compensation_source_after = compensation_source_before - movement.volume_liters
-            compensation_destination_before = compensation_destination_after = source.current_volume_liters
+            if source:
+                compensation_destination_before = compensation_destination_after = source.current_volume_liters
+                source.save(update_fields=['updated_at'])
             save_oil_balance(destination, compensation_source_after)
-            source.save(update_fields=['updated_at'])
             compensation_source, compensation_destination = destination, source
         elif movement.movement_type in MaterialMovement.OIL_FINISHING_TYPES:
             if source is None or destination is None:
@@ -1195,8 +1208,16 @@ def _compensate_movement(movement_id, user, reason):
                 run = movement.receiver_run
                 if not run.reactor.is_active or run.reactor.receiver_runs.filter(number=run.number, pk__gt=run.pk).exists():
                     return None, 'Нельзя отменить слив, если ресивер уже открывался снова или реактор отключён.'
+            is_reject_drain = movement.movement_type == MaterialMovement.TYPE_RECEIVER_TO_RECEIVING_TANK
             if destination is None or destination.current_volume_liters < movement.volume_liters:
-                return None, 'Compensation would create a negative boiler balance.'
+                return None, (
+                    'Compensation would create a negative receiving tank balance.' if is_reject_drain
+                    else 'Compensation would create a negative boiler balance.'
+                )
+            if is_reject_drain and destination.outgoing_movements.filter(
+                movement_type=MaterialMovement.TYPE_TANK_TO_BOILER, pk__gt=movement.pk, is_compensated=False,
+            ).exists():
+                return None, 'Нельзя отменить возврат: из этого бака уже загружали котёл.'
             compensation_source_before = destination.current_volume_liters
             compensation_source_after = compensation_source_before - movement.volume_liters
             destination.current_volume_liters = compensation_source_after
@@ -1287,6 +1308,7 @@ def login_options_view(request):
 
 
 @csrf_exempt
+@never_cache
 @require_POST
 def login_view(request):
     body = _json_body(request)
@@ -1308,6 +1330,7 @@ def login_view(request):
     })
 
 
+@never_cache
 @require_GET
 def me_view(request):
     authorization = request.headers.get('Authorization', '')
@@ -1326,6 +1349,28 @@ def me_view(request):
         'message': f'Привет, {user.get_username()}!',
         'user': _serialize_current_user(user),
     })
+
+
+@csrf_exempt
+@require_http_methods(['PATCH'])
+def my_interface_language_view(request):
+    user, error = _require_auth(request)
+    if error:
+        return error
+    if not user.is_active:
+        return _json_error('Authentication required.', status=401)
+
+    body = _json_body(request)
+    if not isinstance(body, dict) or set(body) != {'interface_language'}:
+        return _invalid_json_body()
+    language = body['interface_language']
+    if language not in UserProfile.InterfaceLanguage.values:
+        return _json_error('Unsupported interface language.', status=400)
+
+    profile, _ = UserProfile.objects.get_or_create(user=user)
+    profile.interface_language = language
+    profile.save(update_fields=['interface_language'])
+    return JsonResponse({'interface_language': language})
 
 
 @csrf_exempt
@@ -1780,7 +1825,14 @@ def directory_supplier_detail_view(request, supplier_id):
         return JsonResponse(_serialize_supplier(supplier))
 
     if request.method == 'DELETE':
-        supplier.delete()
+        try:
+            with transaction.atomic():
+                locked_supplier = Supplier.objects.select_for_update().get(pk=supplier.pk)
+                locked_supplier.delete()
+        except ProtectedError:
+            return _json_error('Нельзя удалить поставщика с приёмками или оплатами.', 400)
+        except Supplier.DoesNotExist:
+            return _json_error('Supplier not found.', 404)
         return JsonResponse({'deleted': True})
 
     return _method_not_allowed()
@@ -1885,6 +1937,11 @@ def raw_material_receipt_detail_view(request, receipt_id):
     if request.method == 'DELETE':
         if _is_receipt_locked(receipt) and not _is_admin(user):
             return JsonResponse({'detail': 'Receipt is locked.'}, status=423)
+        from .supplier_settlements import FINANCIAL_HISTORY, has_financial_history, lock_supplier
+
+        lock_supplier(receipt.supplier_id)
+        if has_financial_history(receipt.batches.all()):
+            return _json_error(FINANCIAL_HISTORY, 423)
         with transaction.atomic():
             movements = MaterialMovement.objects.filter(
                 receipt=receipt,
@@ -2023,6 +2080,11 @@ def raw_material_batch_detail_view(request, batch_id):
             return JsonResponse({'detail': 'Batch is locked.'}, status=423)
         if batch.receipt.batches.count() <= 1:
             return JsonResponse({'detail': 'Receipt must have at least one batch.'}, status=400)
+        from .supplier_settlements import FINANCIAL_HISTORY, has_financial_history, lock_supplier
+
+        lock_supplier(batch.receipt.supplier_id)
+        if has_financial_history(ReceiptBatch.objects.filter(pk=batch.pk)):
+            return _json_error(FINANCIAL_HISTORY, 423)
         with transaction.atomic():
             movements = MaterialMovement.objects.filter(
                 receipt_batch=batch,
@@ -2103,6 +2165,7 @@ def laboratory_analysis_detail_view(request, analysis_id):
         decision_fields = {'is_approved', 'is_rejected'}
         if decision_fields.intersection(body) and not _has_permission(user, MODULE_LABORATORY, PERMISSION_APPROVE):
             return _permission_denied()
+        was_rejected = analysis.is_rejected
 
         for field in ('density', 'flash_point_temperature', 'current_temperature', 'water_percentage'):
             if field in body:
@@ -2137,10 +2200,17 @@ def laboratory_analysis_detail_view(request, analysis_id):
         if analysis.is_approved and not analysis.is_filled:
             return JsonResponse({'detail': 'Laboratory analysis must be filled before approval.'}, status=400)
 
+        rejection_changed = analysis.batch is not None and was_rejected != analysis.is_rejected
+        if rejection_changed:
+            from .supplier_settlements import allocate_supplier_payments, lock_supplier
+
+            lock_supplier(analysis.batch.receipt.supplier_id)
         analysis.save()
         if analysis.batch:
             _sync_batch_liters(analysis.batch, analysis.density if analysis.is_approved and not analysis.is_rejected else None)
             _sync_receipt_liters(analysis.batch.receipt)
+            if rejection_changed and analysis.batch.supplier_payment_targets.exists():
+                allocate_supplier_payments(analysis.batch.receipt.supplier_id)
         event_type = 'laboratory_decision_changed' if 'is_approved' in body or 'is_rejected' in body else 'laboratory_analysis_updated'
         _audit_operation(
             event_type,
@@ -2706,6 +2776,14 @@ def workshop_to_raw_spindle_tank_movements_view(request):
 
 
 @csrf_exempt
+def receiver_to_receiving_tank_movements_view(request):
+    return reactor_outlet_view(
+        request, MODULE_RECEIVER_REJECT_DRAIN, ProductionContainer.KIND_RECEIVING_TANK,
+        MaterialMovement.TYPE_RECEIVER_TO_RECEIVING_TANK, 'Отработанное масло', RECEIVER_NUMBERS,
+    )
+
+
+@csrf_exempt
 def workshop_to_nigrol_tank_movements_view(request):
     return reactor_outlet_view(
         request, MODULE_NIGROL_LOADING, ProductionContainer.KIND_NIGROL_TANK,
@@ -3012,6 +3090,8 @@ def _serialize_warehouse_document(document):
         'supplier': _serialize_supplier(document.supplier) if document.supplier else None,
         'purpose': document.purpose,
         'production_target': document.production_target,
+        'sales_operation': document.sales_operation,
+        'cost_incomplete': document.sales_operation == WarehouseDocument.LEGACY_PACKAGING_RECEIPT,
         'production_target_label': document.get_production_target_display(),
         'production_equipment_name': equipment.display_name if equipment else '',
         'created_by': document.created_by.get_username() if document.created_by else '',
@@ -3737,6 +3817,8 @@ def warehouse_document_cancel_view(request, document_id):
         document = WarehouseDocument.objects.select_for_update().filter(pk=document_id).first()
         if document is None:
             return JsonResponse({'detail': 'Складской документ не найден.'}, status=404)
+        if document.sales_operation:
+            return JsonResponse({'detail': 'Движение связано с продажами и не отменяется отдельно.'}, status=423)
         if document.status not in (
             WarehouseDocument.STATUS_POSTED,
             WarehouseDocument.STATUS_IN_TRANSIT,

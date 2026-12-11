@@ -60,8 +60,13 @@ class GroupModuleAccess(models.Model):
 
 
 class UserProfile(models.Model):
+    class InterfaceLanguage(models.TextChoices):
+        RUSSIAN = 'ru', 'Русский'
+        UZBEK = 'uz', 'O‘zbekcha'
+
     user = models.OneToOneField(get_user_model(), on_delete=models.CASCADE, related_name='access_profile')
     group = models.ForeignKey(AccessGroup, on_delete=models.SET_NULL, null=True, blank=True, related_name='users')
+    interface_language = models.CharField(max_length=2, choices=InterfaceLanguage.choices, blank=True, default='')
 
     class Meta:
         ordering = ['user__username']
@@ -138,6 +143,73 @@ class ReceiptBatch(models.Model):
 
     def __str__(self):
         return f'{self.receipt} · Партия #{self.sequence_number}'
+
+
+class SupplierBatchCost(models.Model):
+    batch = models.OneToOneField(ReceiptBatch, on_delete=models.PROTECT, related_name='supplier_cost')
+    total_amount = models.DecimalField(max_digits=18, decimal_places=2)
+    quantity_kg = models.DecimalField(max_digits=23, decimal_places=7)
+    quantity_liters = models.DecimalField(max_digits=14, decimal_places=3)
+    updated_by = models.ForeignKey(get_user_model(), on_delete=models.SET_NULL, null=True, related_name='+')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(total_amount__gte=0, quantity_kg__gt=0, quantity_liters__gt=0),
+                name='supplier_cost_amount_and_quantities_valid',
+            ),
+        ]
+
+
+class SupplierPayment(models.Model):
+    class Method(models.TextChoices):
+        BANK = 'bank_transfer', 'Банковский перевод'
+        CASH = 'cash', 'Наличными'
+        P2P = 'p2p', 'Картой (P2P)'
+
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name='raw_material_payments')
+    amount = models.DecimalField(max_digits=18, decimal_places=2)
+    method = models.CharField(max_length=16, choices=Method.choices)
+    payment_date = models.DateField()
+    request_id = models.UUIDField(unique=True)
+    target_batches = models.ManyToManyField(ReceiptBatch, through='SupplierPaymentTarget')
+    created_by = models.ForeignKey(get_user_model(), on_delete=models.SET_NULL, null=True, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['payment_date', 'pk']
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(amount__gt=0, method__in=['bank_transfer', 'cash', 'p2p']),
+                name='supplier_payment_amount_method_valid',
+            ),
+        ]
+
+
+class SupplierPaymentTarget(models.Model):
+    payment = models.ForeignKey(SupplierPayment, on_delete=models.PROTECT, related_name='targets')
+    batch = models.ForeignKey(ReceiptBatch, on_delete=models.PROTECT, related_name='supplier_payment_targets')
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['payment', 'batch'], name='unique_supplier_payment_target')]
+
+
+class SupplierPaymentAllocation(models.Model):
+    payment = models.ForeignKey(SupplierPayment, on_delete=models.PROTECT, related_name='allocations')
+    cost = models.ForeignKey(SupplierBatchCost, on_delete=models.PROTECT, related_name='allocations')
+    amount = models.DecimalField(max_digits=18, decimal_places=2)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=models.Q(amount__gt=0), name='supplier_allocation_amount_positive')]
+
+
+class SupplierPaymentCancellation(models.Model):
+    payment = models.OneToOneField(SupplierPayment, on_delete=models.PROTECT, related_name='cancellation')
+    reason = models.CharField(max_length=500)
+    created_by = models.ForeignKey(get_user_model(), on_delete=models.SET_NULL, null=True, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
 
 
 class LaboratoryAnalysis(models.Model):
@@ -320,8 +392,14 @@ class MaterialMovement(models.Model):
     TYPE_BOILER_TO_REACTOR = 'boiler_to_reactor'
     TYPE_RECEIVER_TO_RAW_DIESEL_TANK = 'receiver_to_raw_diesel_tank'
     TYPE_RECEIVER_TO_RAW_SPINDLE_TANK = 'receiver_to_raw_spindle_tank'
+    TYPE_RECEIVER_TO_RECEIVING_TANK = 'receiver_to_receiving_tank'
     TYPE_REACTOR_TO_NIGROL_TANK = 'reactor_to_nigrol_tank'
-    REACTOR_OUTLET_TYPES = (TYPE_RECEIVER_TO_RAW_DIESEL_TANK, TYPE_RECEIVER_TO_RAW_SPINDLE_TANK, TYPE_REACTOR_TO_NIGROL_TANK)
+    REACTOR_OUTLET_TYPES = (
+        TYPE_RECEIVER_TO_RAW_DIESEL_TANK,
+        TYPE_RECEIVER_TO_RAW_SPINDLE_TANK,
+        TYPE_RECEIVER_TO_RECEIVING_TANK,
+        TYPE_REACTOR_TO_NIGROL_TANK,
+    )
     LEGACY_WORKSHOP_TYPES = ('boiler_to_workshop', 'workshop_to_raw_diesel_tank', 'workshop_to_raw_spindle_tank', 'workshop_to_nigrol_tank')
     TYPE_RAW_TO_CHEMICAL_MIXER = 'raw_to_chemical_mixer'
     TYPE_CHEMICAL_TO_FINISHING_MIXER = 'chemical_to_finishing_mixer'
@@ -335,11 +413,15 @@ class MaterialMovement(models.Model):
     TYPE_FILTER_TO_FINISHED_TANK = 'filter_to_finished_tank'
     TYPE_MIXER_TO_FINISHED_TANK = 'mixer_to_finished_tank'
     TYPE_SAND_MIXER_DIRECT_DIESEL = 'sand_mixer_direct_diesel'
+    TYPE_VACUUM_EXPANDER_DIESEL_DRAIN = 'vacuum_expander_diesel_drain'
     TYPE_SPINDLE_TO_CONCENTRATE = 'spindle_to_concentrate'
     TYPE_SPINDLE_TO_BLENDER = 'spindle_to_blender'
     TYPE_CONCENTRATE_TO_BLENDER = 'concentrate_to_blender'
     TYPE_BLENDER_TO_OIL_TANK = 'blender_to_oil_tank'
     TYPE_OIL_FILLING = 'oil_filling'
+    TYPE_SALES_SHIPMENT = 'sales_shipment'
+    TYPE_LEGACY_SALES_PACKAGING = 'sales_packaging'
+    SALES_TYPES = (TYPE_SALES_SHIPMENT, TYPE_LEGACY_SALES_PACKAGING)
     OIL_MANUFACTURING_TYPES = (TYPE_SPINDLE_TO_CONCENTRATE, TYPE_SPINDLE_TO_BLENDER, TYPE_CONCENTRATE_TO_BLENDER, TYPE_BLENDER_TO_OIL_TANK, TYPE_OIL_FILLING)
     OIL_FINISHING_TYPES = (TYPE_RAW_TO_CHEMICAL_MIXER, TYPE_CHEMICAL_TO_FINISHING_MIXER, TYPE_RAW_TO_FINISHING_MIXER, TYPE_MIXER_TO_FINISHED_TANK)
     LEGACY_FILTER_TYPES = (TYPE_MIXER_TO_FILTER, TYPE_FILTER_TO_FINISHED_TANK)
@@ -351,6 +433,7 @@ class MaterialMovement(models.Model):
         (TYPE_BOILER_TO_REACTOR, 'Загрузка реактора переработки'),
         (TYPE_RECEIVER_TO_RAW_DIESEL_TANK, 'Слив солярки из ресивера'),
         (TYPE_RECEIVER_TO_RAW_SPINDLE_TANK, 'Слив веретенки из ресивера'),
+        (TYPE_RECEIVER_TO_RECEIVING_TANK, 'Слив бракованной партии из ресивера'),
         (TYPE_REACTOR_TO_NIGROL_TANK, 'Отгрузка нигрола из реактора'),
         (TYPE_RAW_TO_CHEMICAL_MIXER, 'Загрузка химического миксера'),
         (TYPE_CHEMICAL_TO_FINISHING_MIXER, 'Загрузка песочного миксера'),
@@ -364,11 +447,14 @@ class MaterialMovement(models.Model):
         (TYPE_FILTER_TO_FINISHED_TANK, 'Загрузка бака готовой продукции'),
         (TYPE_MIXER_TO_FINISHED_TANK, 'Перелив через финишный фильтр'),
         (TYPE_SAND_MIXER_DIRECT_DIESEL, 'Прямой слив солярки из песочного миксера'),
+        (TYPE_VACUUM_EXPANDER_DIESEL_DRAIN, 'Слив солярки из вакуумного расширителя'),
         (TYPE_SPINDLE_TO_CONCENTRATE, 'Загрузка реактора концентрата'),
         (TYPE_SPINDLE_TO_BLENDER, 'Загрузка основы в смеситель'),
         (TYPE_CONCENTRATE_TO_BLENDER, 'Передача концентрата в смеситель'),
         (TYPE_BLENDER_TO_OIL_TANK, 'Перелив товарного масла в бак'),
         (TYPE_OIL_FILLING, 'Розлив товарного масла'),
+        (TYPE_SALES_SHIPMENT, 'Отгрузка продажи наливом'),
+        (TYPE_LEGACY_SALES_PACKAGING, 'Фасовка для продажи'),
         (TYPE_COMPENSATION, 'Компенсирующее движение'),
     ]
 
@@ -464,15 +550,28 @@ class MaterialMovement(models.Model):
                 ),
                 name='direct_diesel_discharge_snapshot_valid',
             ),
+            models.CheckConstraint(
+                condition=~models.Q(movement_type='vacuum_expander_diesel_drain') | (
+                    models.Q(
+                        oil_product='diesel', source_container__isnull=True, destination_container__isnull=False,
+                        source_volume_before__isnull=True, source_volume_after__isnull=True,
+                        destination_volume_before__isnull=False, destination_volume_after__isnull=False,
+                        destination_volume_after=models.F('destination_volume_before') + models.F('volume_liters'),
+                    ) & ~models.Q(source_snapshot='')
+                ),
+                name='vacuum_expander_drain_snapshot_valid',
+            ),
             models.UniqueConstraint(
                 fields=['receiver_run'], condition=models.Q(is_compensated=False, receiver_run__isnull=False),
                 name='one_active_discharge_per_receiver_run',
             ),
             models.CheckConstraint(
                 condition=(
-                    models.Q(movement_type__in=['receiver_to_raw_diesel_tank', 'receiver_to_raw_spindle_tank'],
-                             receiver_run__isnull=False, source_container__isnull=True, destination_container__isnull=False)
-                    | (~models.Q(movement_type__in=['receiver_to_raw_diesel_tank', 'receiver_to_raw_spindle_tank'])
+                    models.Q(
+                        movement_type__in=['receiver_to_raw_diesel_tank', 'receiver_to_raw_spindle_tank', 'receiver_to_receiving_tank'],
+                        receiver_run__isnull=False, source_container__isnull=True, destination_container__isnull=False,
+                    )
+                    | (~models.Q(movement_type__in=['receiver_to_raw_diesel_tank', 'receiver_to_raw_spindle_tank', 'receiver_to_receiving_tank'])
                        & models.Q(receiver_run__isnull=True))
                 ),
                 name='receiver_discharge_requires_run',
@@ -724,6 +823,8 @@ class WarehouseDocumentSequence(models.Model):
 
 
 class WarehouseDocument(models.Model):
+    SALES_SHIPMENT = 'shipment'
+    LEGACY_PACKAGING_RECEIPT = 'packaging_receipt'
     TARGET_CANISTERS = 'canisters'
     TARGET_CAPS = 'caps'
     TARGET_OIL_CONCENTRATE = 'oil_concentrate'
@@ -793,6 +894,7 @@ class WarehouseDocument(models.Model):
         blank=True,
     )
     purpose = models.TextField(blank=True)
+    sales_operation = models.CharField(max_length=24, blank=True, default='')
     production_target = models.CharField(max_length=20, choices=PRODUCTION_TARGET_CHOICES, blank=True, default='')
     production_filter = models.ForeignKey(ProductionContainer, on_delete=models.PROTECT, null=True, blank=True, related_name='filter_material_documents')
     production_mixer = models.ForeignKey(ProductionContainer, on_delete=models.PROTECT, null=True, blank=True, related_name='mixer_material_documents')
@@ -1007,3 +1109,139 @@ class KnowledgeArticle(models.Model):
 
     def __str__(self):
         return self.title
+
+
+class SalesContact(models.Model):
+    full_name = models.CharField(max_length=180)
+    phone = models.CharField(max_length=50)
+    comment = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ['full_name', 'pk']
+
+
+class SalesCompany(models.Model):
+    name = models.CharField(max_length=180)
+    address = models.CharField(max_length=300)
+    tax_number = models.CharField(max_length=32, blank=True)
+    comment = models.TextField(blank=True)
+    contacts = models.ManyToManyField(SalesContact, related_name='companies')
+    balance = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+
+    class Meta:
+        ordering = ['name', 'pk']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(balance__gte=0), name='sales_company_balance_nonnegative'),
+        ]
+
+
+class SalesProduct(models.Model):
+    BULK = 'bulk'
+    PACKAGED = 'packaged'
+    name = models.CharField(max_length=120, unique=True)
+    kind = models.CharField(max_length=12, choices=[(BULK, 'Наливом'), (PACKAGED, 'В таре')])
+    price = models.DecimalField(max_digits=14, decimal_places=2)
+    is_active = models.BooleanField(default=True)
+    tanks = models.ManyToManyField(ProductionContainer, related_name='sales_products', blank=True)
+    tank_kind = models.CharField(max_length=32, blank=True, default='')
+    oil_grade = models.ForeignKey(OilGrade, on_delete=models.PROTECT, null=True, blank=True)
+    item = models.ForeignKey(InventoryItem, on_delete=models.PROTECT, null=True, blank=True, related_name='sales_products')
+
+    class Meta:
+        ordering = ['name']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(price__gte=0), name='sales_product_price_nonnegative'),
+            models.CheckConstraint(condition=(
+                (models.Q(kind='bulk', item__isnull=True) & ~models.Q(tank_kind=''))
+                | models.Q(kind='packaged', item__isnull=False, tank_kind='', oil_grade__isnull=True)
+            ), name='sales_product_source_valid'),
+        ]
+
+
+class SalesDeal(models.Model):
+    DRAFT = 'draft'
+    CONFIRMED = 'confirmed'
+    SHIPPED = 'shipped'
+    CANCELLED = 'cancelled'
+    TERMS = [('prepaid', 'Предоплата'), ('postpaid', 'Постоплата'), ('mixed', 'Предоплата и постоплата')]
+
+    company = models.ForeignKey(SalesCompany, on_delete=models.PROTECT, related_name='deals', null=True, blank=True)
+    contact = models.ForeignKey(SalesContact, on_delete=models.PROTECT, related_name='deals', null=True, blank=True)
+    status = models.CharField(max_length=12, choices=[
+        (DRAFT, 'Черновик'), (CONFIRMED, 'Согласована'), (SHIPPED, 'Отгружена'), (CANCELLED, 'Отменена'),
+    ], default=DRAFT)
+    comment = models.TextField(blank=True)
+    terms = models.CharField(max_length=12, choices=TERMS, blank=True)
+    advance_percent = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    planned_date = models.DateField(null=True, blank=True)
+    shipment_date = models.DateField(null=True, blank=True)
+    shipped_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(get_user_model(), on_delete=models.SET_NULL, null=True, related_name='+')
+    shipped_by = models.ForeignKey(get_user_model(), on_delete=models.SET_NULL, null=True, related_name='+')
+    cancelled_by = models.ForeignKey(get_user_model(), on_delete=models.SET_NULL, null=True, related_name='+')
+    total = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    revision = models.PositiveIntegerField(default=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-pk']
+        constraints = [
+            models.CheckConstraint(condition=(
+                models.Q(company__isnull=False, contact__isnull=True)
+                | models.Q(company__isnull=True, contact__isnull=False)
+            ), name='sales_deal_exactly_one_customer'),
+            models.CheckConstraint(condition=models.Q(total__gte=0), name='sales_deal_total_nonnegative'),
+            models.CheckConstraint(condition=(
+                models.Q(status='shipped', shipment_date__isnull=False, shipped_at__isnull=False)
+                | (~models.Q(status='shipped') & models.Q(shipment_date__isnull=True, shipped_at__isnull=True))
+            ), name='sales_deal_shipment_valid'),
+        ]
+
+
+class SalesDealLine(models.Model):
+    deal = models.ForeignKey(SalesDeal, on_delete=models.CASCADE, related_name='lines')
+    product = models.ForeignKey(SalesProduct, on_delete=models.PROTECT, related_name='deal_lines')
+    product_name = models.CharField(max_length=120)
+    quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    price = models.DecimalField(max_digits=14, decimal_places=2)
+    total = models.DecimalField(max_digits=18, decimal_places=2)
+    tank = models.ForeignKey(ProductionContainer, on_delete=models.PROTECT, null=True)
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, null=True)
+    material_movement = models.OneToOneField(MaterialMovement, on_delete=models.PROTECT, null=True, related_name='+')
+    warehouse_document = models.ForeignKey(WarehouseDocument, on_delete=models.PROTECT, null=True, related_name='+')
+
+    class Meta:
+        ordering = ['pk']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(quantity__gt=0, price__gte=0, total__gte=0), name='sales_line_values_valid'),
+        ]
+
+
+class SalesPayment(models.Model):
+    DEPOSIT = 'deposit'
+    BALANCE = 'balance'
+    BALANCE_RETURN = 'balance_return'
+    DIRECT = 'direct'
+    REFUND = 'refund'
+    company = models.ForeignKey(SalesCompany, on_delete=models.PROTECT, related_name='payments', null=True, blank=True)
+    deal = models.ForeignKey(SalesDeal, on_delete=models.PROTECT, null=True, related_name='payments')
+    kind = models.CharField(max_length=16)
+    method = models.CharField(max_length=12, blank=True)
+    amount = models.DecimalField(max_digits=18, decimal_places=2)
+    payment_date = models.DateField()
+    refund_of = models.ForeignKey('self', on_delete=models.PROTECT, null=True, related_name='refunds')
+    request_id = models.UUIDField(null=True, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    created_by = models.ForeignKey(get_user_model(), on_delete=models.SET_NULL, null=True, related_name='+')
+
+    class Meta:
+        ordering = ['-payment_date', '-pk']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(amount__gt=0), name='sales_payment_amount_positive'),
+            models.CheckConstraint(condition=(
+                models.Q(kind='deposit', company__isnull=False, deal__isnull=True)
+                | models.Q(kind__in=['balance', 'balance_return'], company__isnull=False, deal__isnull=False)
+                | models.Q(kind__in=['direct', 'refund'], deal__isnull=False)
+            ), name='sales_payment_deal_valid'),
+        ]

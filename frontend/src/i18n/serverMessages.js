@@ -9,6 +9,7 @@ export const serverMessages = {
   'Username and password are required.': ['Укажите логин и пароль.', 'Login va parolni kiriting.'],
   'Permission denied.': ['Недостаточно прав для этого действия.', 'Bu amal uchun huquqlar yetarli emas.'],
   'Invalid JSON body.': ['Некорректный формат запроса.', 'So‘rov formati noto‘g‘ri.'],
+  'Unsupported interface language.': ['Этот язык интерфейса не поддерживается.', 'Bu interfeys tili qo‘llab-quvvatlanmaydi.'],
   'Method not allowed.': ['Этот метод запроса не поддерживается.', 'Bu so‘rov usuli qo‘llab-quvvatlanmaydi.'],
   'User does not exist.': ['Пользователь не найден.', 'Foydalanuvchi topilmadi.'],
   'User with this username already exists.': ['Пользователь с таким логином уже существует.', 'Bunday loginli foydalanuvchi mavjud.'],

@@ -49,6 +49,7 @@ Staff/член административной группы может виде
 | `production-workspace` | `/production`, `/production/recycling`, `/production/oils`, `/production/packaging` | `view`: навигационные карточки; не даёт права на API операций, каждая карточка дополнительно проверяет свой модуль |
 | `access` | `/access/users`, `/access/groups`, `/access/modules`, `/access/permissions` | Стандартные `view`, `create`, `update`, `delete`; также управление городами |
 | `suppliers` | `/directories/suppliers` | Стандартный CRUD; API принимает также соответствующее право `access` |
+| `supplier-settlements` | `/supplier-settlements` | `view`: баланс, партии, история и отчёт; `create`: запись стоимости, платежи и отмена с причиной. Оба права выдаются выбранной группе; миграция не расширяет доступ существующих групп |
 | `raw-material-receiving` | `/raw-material/receipts` | `view`, `create`, `update`, `delete`; завершение — `update`, добавление партии — `create` |
 | `laboratory-analysis` | `/laboratory/analyses` | `view`, `update`, `approve`; для решения нужны и `update`, и `approve`; ручное создание/независимое удаление запрещены |
 | `used-oil-processing` | Страницы ёмкостей в «Прочее» | `view` даёт список; изменение/создание/удаление ёмкостей требует `_is_admin()`, одних CRUD-прав недостаточно |
@@ -59,11 +60,12 @@ Staff/член административной группы может виде
 | `reactor-receivers` | `/processing/reactor-receivers` | `view`: очередь, состояния и история; `create`: отметить открытие/закрытие |
 | `raw-diesel-tank-loading` | `/processing/raw-diesel-tank-loading` | `view`, `create`: закрытый ресивер №1 → бак сырой солярки |
 | `raw-spindle-tank-loading` | `/processing/raw-spindle-tank-loading` | `view`, `create`: закрытый ресивер №2–4 → бак сырой веретенки |
+| `receiver-reject-drain` | `/processing/receiver-reject-drain` | `view`: закрытые неслитые ресиверы и активные баки отработки; `create`: слив брака. Оба права у начальника смены, права на приёмку не выдаются |
 | `nigrol-loading` | `/processing/nigrol-loading` | `view`, `create`: реактор → бак нигрола |
 | `canister-loading` | `/production/canister-loading` | `view`, `create`: гранулы и красители со склада в производство канистр |
 | `cap-loading` | `/production/cap-loading` | `view`, `create`: гранулы и красители со склада в производство крышек |
 | `finishing-mixer-loading` | `/processing/finishing-mixer-loading` | `view`, `create`: химмиксер → песочный миксер |
-| `sand-mixer-diesel-drain` | `/processing/sand-mixer-diesel-drain` | `view`, `create`: прямой слив из песочного миксера с веретенкой в бак готовой солярки; оба права у начальника смены |
+| `sand-mixer-diesel-drain` | `/processing/sand-mixer-diesel-drain` | `view`, `create`: слив из вакуумного расширителя в бак готовой солярки; оба права у начальника смены |
 | `finished-product-loading` | `/processing/finished-product-loading` | `view`, `create`: песочный миксер → готовый бак через финишный фильтр |
 | `bentonite-loading` | `/processing/bentonite-loading` | `view`: справочник песочных миксеров, история и складской остаток только бентонита; `create`: списание на выбранный песочный миксер |
 | `chemical-mixer-reagents` | `/processing/chemical-mixer-reagents` | `view`: активные миксеры, остатки и история двух реагентов; `create`: раздельные списания в миксер |
@@ -77,6 +79,7 @@ Staff/член административной группы может виде
 | `cap-output` | `/production/cap-output` | `view`, `create`: остатки на линии, регистрация выпуска крышек и фактического расхода |
 | `warehouse-accounting` | `/warehouse/overview`, `/warehouse/receipts`, `/warehouse/issues`, `/warehouse/transfers`, `/warehouse/inventory` | `view`, `receipt`, `issue`, `transfer`, `transfer-confirm`, `inventory` |
 | `warehouse-settings` | `/warehouse/settings/items`, `/warehouse/settings/categories`, `/warehouse/settings/units`, `/warehouse/settings/warehouses` | Стандартный CRUD либо `_is_admin()` |
+| `sales` | `/sales`, `/sales/products`, `/sales/companies`, `/sales/contacts` | `view`: CRM и справочники для операций; `create`: новые записи; `update`: изменения, отгрузка, отмена, оплата, пополнение и возврат. Доменные администраторы имеют обход. |
 | `knowledge-base` | `/knowledge` | Стандартный CRUD либо `_is_admin()` |
 
 Стандартный CRUD означает: GET → `view`, POST → `create`, PATCH/PUT → `update`,
@@ -84,6 +87,13 @@ DELETE → `delete`, если endpoint поддерживает этот мет�
 по себе не создаёт отсутствующий метод или новый маршрут.
 
 ## Специальные зависимости
+
+### Продажи
+
+Миграция `0065` добавляет группу «Менеджеры продаж» с правами `view`, `create`
+и `update` на `sales`. Менеджеры видят все сделки, без фильтра по автору. Модуль
+не даёт общего доступа к складу, настройкам ёмкостей или обзору. Контрагенты,
+платежи и действия по сделкам проверяются на сервере.
 
 ### Города и поставщики
 

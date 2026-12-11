@@ -8,7 +8,9 @@ export const languages = [
 ]
 
 const listeners = new Set()
-let language = readSavedLanguage()
+let browserLanguage = readSavedLanguage()
+let accountLanguage = null
+let language = browserLanguage
 const templateCache = new Map()
 const reverseUzMessages = Object.fromEntries(Object.entries(uzMessages).map(([source, translated]) => [translated, source]))
 const uzQuantityUnits = { 'л/ч': 'l/soat', 'кг/ч': 'kg/soat', 'л': 'l', 'кг': 'kg', 'мин': 'daq', 'смены': 'smena', 'бар': 'bar' }
@@ -37,13 +39,23 @@ export function subscribeLanguage(listener) {
 
 export function setLanguage(nextLanguage) {
   if (!languages.some((item) => item.code === nextLanguage)) return
+  browserLanguage = nextLanguage
   try {
     globalThis.localStorage?.setItem(LANGUAGE_STORAGE_KEY, nextLanguage)
   } catch {
-    applyLanguage(nextLanguage)
+    applyLanguage(accountLanguage ?? browserLanguage)
     return
   }
-  applyLanguage(nextLanguage)
+  applyLanguage(accountLanguage ?? browserLanguage)
+}
+
+export function getAccountLanguage() {
+  return accountLanguage
+}
+
+export function setAccountLanguage(nextLanguage) {
+  accountLanguage = languages.some((item) => item.code === nextLanguage) ? nextLanguage : null
+  applyLanguage(accountLanguage ?? browserLanguage)
 }
 
 function applyLanguage(nextLanguage) {
@@ -128,6 +140,9 @@ export function formatLongDate(value) {
 applyLanguage(language)
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (event) => {
-    if (event.key === LANGUAGE_STORAGE_KEY || event.key === null) applyLanguage(readSavedLanguage())
+    if (event.key === LANGUAGE_STORAGE_KEY || event.key === null) {
+      browserLanguage = readSavedLanguage()
+      applyLanguage(accountLanguage ?? browserLanguage)
+    }
   })
 }
