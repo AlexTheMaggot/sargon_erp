@@ -9,10 +9,9 @@ import { SalesSearch } from './SalesSearch'
 import './SalesPage.css'
 
 const modes = { bulk: 'Розлив', packaged: 'В таре' }
-const buyerTypes = [['company', 'Юр. Лицо'], ['contact', 'Физ. Лицо']]
 const methodLabels = { bank: 'Перечисление', card: 'Карта', cash: 'Наличные' }
 const paymentLabels = { deposit: 'Пополнение баланса', balance: 'Оплата с баланса', balance_return: 'Возврат на баланс', direct: 'Оплата', refund: 'Возврат оплаты' }
-const createLabels = { contacts: 'Новый контакт', companies: 'Новая компания', products: 'Новый товар', deals: 'Новая сделка' }
+const createLabels = { buyers: 'Новый покупатель', products: 'Новый товар', deals: 'Новая сделка' }
 const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Samarkand' }).format(new Date())
 const number = (value) => formatNumber(value, { maximumFractionDigits: 3 })
 const money = (value) => new Intl.NumberFormat(getLocale(), { style: 'currency', currency: 'UZS', currencyDisplay: 'code', maximumFractionDigits: 2 }).format(Number(value))
@@ -65,22 +64,18 @@ function Editor({ mode, record, data, close, run, busy, error, canUpdate }) {
     event.preventDefault()
     if (buyerRequired) return
     const payload = mode === 'deals'
-      ? { [form.buyer_type === 'company' ? 'company_id' : 'contact_id']: idValue(form.buyer_id), comment: form.comment }
+      ? { buyer_id: idValue(form.buyer_id), comment: form.comment }
       : { ...form }
     if (mode === 'products') payload.item_id = idValue(form.item_id)
     run(`${mode}/${record ? `${record.id}/` : ''}`, payload, record ? 'PATCH' : 'POST', close)
   }
   return <SalesModal onClose={busy ? undefined : close} title={t(record ? 'Редактировать' : createLabels[mode])}>
     <form className="crud-form" onSubmit={save}>
-      {mode === 'contacts' && <>
-        <Field label="ФИО" maxLength={180} onChange={change('full_name')} required value={form.full_name} />
+      {mode === 'buyers' && <>
+        <Field label="ФИО/Название компании" maxLength={180} onChange={change('name')} required value={form.name} />
         <Field label="Телефон" maxLength={50} onChange={change('phone')} required type="tel" value={form.phone} />
-      </>}
-      {mode === 'companies' && <>
-        <Field label="Название" maxLength={180} onChange={change('name')} required value={form.name} />
         <Field label="Адрес" maxLength={300} onChange={change('address')} required value={form.address} />
         <Field label="ИНН" maxLength={32} onChange={change('tax_number')} value={form.tax_number} />
-        <MultiChoice label="Контакты компании" values={form.contact_ids} onChange={change('contact_ids')} choices={options(data.contacts, (contact) => `${contact.full_name} · ${contact.phone}`)} />
       </>}
       {mode === 'products' && <>
         <Field label="Название" maxLength={120} onChange={change('name')} required value={form.name} />
@@ -91,19 +86,9 @@ function Editor({ mode, record, data, close, run, busy, error, canUpdate }) {
           : <Choice label="Складская позиция" value={form.item_id} onChange={change('item_id')} choices={options(data.items)} />}
         <label className="sales-check"><input type="checkbox" checked={form.is_active} onChange={(event) => change('is_active')(event.target.checked)} />{t('Активен')}</label>
       </>}
-      {mode === 'deals' && <>
-        <fieldset className="sales-buyer">
-          <legend>{t('Тип покупателя')}</legend>
-          {buyerTypes.map(([type, label]) => <label key={type}>
-            <input type="radio" name="sales-buyer-type" value={type} checked={form.buyer_type === type} disabled={busy}
-              onChange={() => setForm((previous) => ({ ...previous, buyer_type: type, buyer_id: '' }))} />
-            {t(label)}
-          </label>)}
-        </fieldset>
-        <BuyerSearch key={form.buyer_type} buyerType={form.buyer_type} companies={data.companies} contacts={data.contacts}
-          value={form.buyer_id} onChange={change('buyer_id')} disabled={busy} />
-      </>}
-      {['contacts', 'companies', 'deals'].includes(mode) && <Field label="Комментарий" multiline maxLength={2000} onChange={change('comment')} value={form.comment} />}
+      {mode === 'deals' && <BuyerSearch buyers={data.buyers}
+        value={form.buyer_id} onChange={change('buyer_id')} disabled={busy} />}
+      {['buyers', 'deals'].includes(mode) && <Field label="Комментарий" multiline maxLength={2000} onChange={change('comment')} value={form.comment} />}
       {error && <p className="auth-error" role="alert">{t(error)}</p>}
       <div className="form-actions"><button type="submit" disabled={busy || buyerRequired || (record && !canUpdate)}>{t('Сохранить')}</button></div>
     </form>
@@ -123,7 +108,7 @@ function PaymentFields({ action, deal, submit, busy }) {
   const refundChoices = (deal?.payments || []).filter((row) => row.kind === 'direct').map((row) => [row.id, `${dateLabel(row.payment_date)} · ${t(methodLabels[row.method])} · ${money(row.amount)}`])
   const paymentChoices = [
     ['cash', t('Наличные')], ['card', t('Карта')],
-    deal?.company_id ? ['balance', t('С баланса клиента')] : ['bank', t('Перечисление')],
+    ['bank', t('Перечисление')], ['balance', t('С баланса покупателя')],
   ]
   return <form className="crud-form" onSubmit={(event) => {
     event.preventDefault()
@@ -246,7 +231,7 @@ function DealDetails({ deal, data, run, busy, error, clearError, close, canUpdat
     {action === 'ship' && <ShippingForm deal={deal} data={data} submit={(body) => request('ship', body)} busy={busy} />}
     {['payment', 'refund'].includes(action) && <PaymentFields key={action} action={action} deal={deal} submit={(body) => request('payments', body)} busy={busy} />}
     {action === 'cancel' && <div className="confirm-modal-body">
-      <p>{t(deal.company_id ? 'Отменить сделку до отгрузки? Средства, списанные с баланса, вернутся на баланс клиента.' : 'Отменить сделку до отгрузки?')}</p>
+      <p>{t('Отменить сделку до отгрузки? Средства, списанные с баланса, вернутся на баланс покупателя.')}</p>
       <button className="danger-button" type="button" disabled={busy} onClick={() => request('cancel', { revision: deal.revision })}>{t('Подтвердить отмену')}</button>
     </div>}
     {action && <button className="secondary-button" type="button" disabled={busy} onClick={() => choose('')}>{t('Назад')}</button>}
@@ -255,19 +240,19 @@ function DealDetails({ deal, data, run, busy, error, clearError, close, canUpdat
   </SalesModal>
 }
 
-function CompanyBalance({ record, token, run, busy, error, close, canUpdate }) {
+function BuyerBalance({ record, token, run, busy, error, close, canUpdate }) {
   const [history, setHistory] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [depositVersion, setDepositVersion] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
-    apiRequest(`/api/sales/companies/${record.id}/payments/`, token, { signal: controller.signal })
+    apiRequest(`/api/sales/buyers/${record.id}/payments/`, token, { signal: controller.signal })
       .then(setHistory).catch((failure) => { if (!controller.signal.aborted) setLoadError(failure.message) })
     return () => controller.abort()
   }, [record.id, record.balance, depositVersion, token])
-  return <SalesModal onClose={busy ? undefined : close} title={`${t('Баланс клиента')} · ${record.name}`}>
+  return <SalesModal onClose={busy ? undefined : close} title={`${t('Баланс покупателя')} · ${record.name}`}>
     <p><strong>{money(history?.balance ?? record.balance)}</strong></p>
-    {canUpdate && <PaymentFields key={depositVersion} action="deposit" submit={(body) => run(`companies/${record.id}/payments/`, body, 'POST', () => setDepositVersion((version) => version + 1))} busy={busy} />}
+    {canUpdate && <PaymentFields key={depositVersion} action="deposit" submit={(body) => run(`buyers/${record.id}/payments/`, body, 'POST', () => setDepositVersion((version) => version + 1))} busy={busy} />}
     {(error || loadError) && <p className="auth-error" role="alert">{t(error || loadError)}</p>}
     {history && <PaymentHistory payments={history.payments} />}
   </SalesModal>
@@ -280,7 +265,7 @@ function Board({ deals, open }) {
       return <div className={`sales-column sales-column-${stage}`} key={stage}>
         <header><h2>{t(title)}</h2><span>{cards.length}</span></header>
         {cards.map((deal) => <button className="sales-card" key={deal.id} type="button" onClick={() => open(deal.id)}>
-          <span>№{deal.id} · {t(deal.company_id ? 'Юр. Лицо' : 'Физ. Лицо')}</span><strong>{deal.customer_name}</strong>
+          <span>№{deal.id}</span><strong>{deal.customer_name}</strong>
           <span>{money(deal.total)}</span>
           {deal.shipment_date || deal.planned_date ? <span>{dateLabel(deal.shipment_date || deal.planned_date)}</span> : null}
           {Number(deal.debt) > 0 && <span>{t('Долг по сделке')}: {money(deal.debt)}</span>}
@@ -345,13 +330,16 @@ export function SalesPage({ onLogout, page, token, user }) {
       {data && section !== 'deals' && <div className="sales-directory">
         {data[section].map((row) => <article className="sales-record" key={row.id}>
           <div>
-            <strong>{row.name || row.full_name}</strong>
-            {section === 'contacts' && <p>{row.phone}</p>}
-            {section === 'companies' && <><p>{row.address}</p><p>{t('Баланс клиента')}: {money(row.balance)}</p></>}
+            <strong>{row.name}</strong>
+            {section === 'buyers' && <>
+              {[row.phone, row.address].filter(Boolean).length > 0 && <p>{[row.phone, row.address].filter(Boolean).join(' · ')}</p>}
+              {(!row.phone || !row.address) && <p>{t('Заполните телефон и адрес')}</p>}
+              <p>{t('Баланс покупателя')}: {money(row.balance)}</p>
+            </>}
             {section === 'products' && <p>{t(modes[row.kind])} · {money(row.price)} / {t(row.kind === 'bulk' ? 'л' : 'шт.')}{!row.is_active && ` · ${t('Неактивен')}`}</p>}
           </div>
           <div className="form-actions">
-            {section === 'companies' && <button type="button" onClick={() => open({ mode: 'balance', id: row.id })}>{t('Баланс клиента')}</button>}
+            {section === 'buyers' && <button type="button" onClick={() => open({ mode: 'balance', id: row.id })}>{t('Баланс покупателя')}</button>}
             {can('update') && <button className="secondary-button" type="button" onClick={() => open({ mode: 'edit', id: row.id })}>{t('Редактировать')}</button>}
           </div>
         </article>)}
@@ -360,6 +348,6 @@ export function SalesPage({ onLogout, page, token, user }) {
     </section>
     {modal?.mode === 'edit' && <Editor mode={section} record={record} data={data} close={close} run={(path, body, method, after) => run(path, body, method, section === 'deals' ? (result) => open({ mode: 'deal', id: result.id }) : after)} busy={busy} error={error} canUpdate={can('update')} />}
     {modal?.mode === 'deal' && record && <DealDetails deal={record} data={data} run={run} busy={busy} error={error} clearError={() => setError('')} close={close} canUpdate={can('update')} />}
-    {modal?.mode === 'balance' && record && <CompanyBalance record={record} token={token} run={run} busy={busy} error={error} close={close} canUpdate={can('update')} />}
+    {modal?.mode === 'balance' && record && <BuyerBalance record={record} token={token} run={run} busy={busy} error={error} close={close} canUpdate={can('update')} />}
   </DashboardShell>
 }

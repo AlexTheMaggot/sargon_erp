@@ -1111,27 +1111,18 @@ class KnowledgeArticle(models.Model):
         return self.title
 
 
-class SalesContact(models.Model):
-    full_name = models.CharField(max_length=180)
-    phone = models.CharField(max_length=50)
-    comment = models.TextField(blank=True)
-
-    class Meta:
-        ordering = ['full_name', 'pk']
-
-
-class SalesCompany(models.Model):
+class SalesBuyer(models.Model):
     name = models.CharField(max_length=180)
+    phone = models.CharField(max_length=50)
     address = models.CharField(max_length=300)
     tax_number = models.CharField(max_length=32, blank=True)
     comment = models.TextField(blank=True)
-    contacts = models.ManyToManyField(SalesContact, related_name='companies')
     balance = models.DecimalField(max_digits=18, decimal_places=2, default=0)
 
     class Meta:
         ordering = ['name', 'pk']
         constraints = [
-            models.CheckConstraint(condition=models.Q(balance__gte=0), name='sales_company_balance_nonnegative'),
+            models.CheckConstraint(condition=models.Q(balance__gte=0), name='sales_buyer_balance_nonnegative'),
         ]
 
 
@@ -1165,8 +1156,7 @@ class SalesDeal(models.Model):
     CANCELLED = 'cancelled'
     TERMS = [('prepaid', 'Предоплата'), ('postpaid', 'Постоплата'), ('mixed', 'Предоплата и постоплата')]
 
-    company = models.ForeignKey(SalesCompany, on_delete=models.PROTECT, related_name='deals', null=True, blank=True)
-    contact = models.ForeignKey(SalesContact, on_delete=models.PROTECT, related_name='deals', null=True, blank=True)
+    buyer = models.ForeignKey(SalesBuyer, on_delete=models.PROTECT, related_name='deals')
     status = models.CharField(max_length=12, choices=[
         (DRAFT, 'Черновик'), (CONFIRMED, 'Согласована'), (SHIPPED, 'Отгружена'), (CANCELLED, 'Отменена'),
     ], default=DRAFT)
@@ -1187,10 +1177,6 @@ class SalesDeal(models.Model):
     class Meta:
         ordering = ['-pk']
         constraints = [
-            models.CheckConstraint(condition=(
-                models.Q(company__isnull=False, contact__isnull=True)
-                | models.Q(company__isnull=True, contact__isnull=False)
-            ), name='sales_deal_exactly_one_customer'),
             models.CheckConstraint(condition=models.Q(total__gte=0), name='sales_deal_total_nonnegative'),
             models.CheckConstraint(condition=(
                 models.Q(status='shipped', shipment_date__isnull=False, shipped_at__isnull=False)
@@ -1224,7 +1210,7 @@ class SalesPayment(models.Model):
     BALANCE_RETURN = 'balance_return'
     DIRECT = 'direct'
     REFUND = 'refund'
-    company = models.ForeignKey(SalesCompany, on_delete=models.PROTECT, related_name='payments', null=True, blank=True)
+    buyer = models.ForeignKey(SalesBuyer, on_delete=models.PROTECT, related_name='payments')
     deal = models.ForeignKey(SalesDeal, on_delete=models.PROTECT, null=True, related_name='payments')
     kind = models.CharField(max_length=16)
     method = models.CharField(max_length=12, blank=True)
@@ -1240,8 +1226,7 @@ class SalesPayment(models.Model):
         constraints = [
             models.CheckConstraint(condition=models.Q(amount__gt=0), name='sales_payment_amount_positive'),
             models.CheckConstraint(condition=(
-                models.Q(kind='deposit', company__isnull=False, deal__isnull=True)
-                | models.Q(kind__in=['balance', 'balance_return'], company__isnull=False, deal__isnull=False)
-                | models.Q(kind__in=['direct', 'refund'], deal__isnull=False)
+                models.Q(kind='deposit', deal__isnull=True)
+                | models.Q(kind__in=['balance', 'balance_return', 'direct', 'refund'], deal__isnull=False)
             ), name='sales_payment_deal_valid'),
         ]

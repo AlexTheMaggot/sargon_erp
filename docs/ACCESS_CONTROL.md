@@ -79,7 +79,7 @@ Staff/член административной группы может виде
 | `cap-output` | `/production/cap-output` | `view`, `create`: остатки на линии, регистрация выпуска крышек и фактического расхода |
 | `warehouse-accounting` | `/warehouse/overview`, `/warehouse/receipts`, `/warehouse/issues`, `/warehouse/transfers`, `/warehouse/inventory` | `view`, `receipt`, `issue`, `transfer`, `transfer-confirm`, `inventory` |
 | `warehouse-settings` | `/warehouse/settings/items`, `/warehouse/settings/categories`, `/warehouse/settings/units`, `/warehouse/settings/warehouses` | Стандартный CRUD либо `_is_admin()` |
-| `sales` | `/sales`, `/sales/products`, `/sales/companies`, `/sales/contacts` | `view`: CRM и справочники для операций; `create`: новые записи; `update`: изменения, отгрузка, отмена, оплата, пополнение и возврат. Доменные администраторы имеют обход. |
+| `sales` | `/sales`, `/sales/products`, `/sales/buyers` | `view`: CRM, справочники и просмотр баланса покупателя; `create`: новые записи; `update`: изменения, отгрузка, отмена, оплата, пополнение и возврат. Доменные администраторы имеют обход. |
 | `knowledge-base` | `/knowledge` | Стандартный CRUD либо `_is_admin()` |
 
 Стандартный CRUD означает: GET → `view`, POST → `create`, PATCH/PUT → `update`,

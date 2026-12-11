@@ -12,7 +12,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from . import views
 from .models import (
-    InventoryItem, MaterialMovement, ProductionContainer, SalesCompany, SalesContact,
+    InventoryItem, MaterialMovement, ProductionContainer, SalesBuyer,
     SalesDeal, SalesDealLine, SalesPayment, SalesProduct, Warehouse,
     WarehouseDocument, WarehouseDocumentLine, WarehouseMovement,
 )
@@ -117,14 +117,10 @@ def date_value(value, *, required=False, allow_future=False):
     return result
 
 
-def contact_data(contact):
-    return {'id': contact.pk, 'full_name': contact.full_name, 'phone': contact.phone, 'comment': contact.comment}
-
-
-def company_data(company):
+def buyer_data(buyer):
     return {
-        'id': company.pk, 'name': company.name, 'address': company.address, 'tax_number': company.tax_number,
-        'comment': company.comment, 'contact_ids': [row.pk for row in company.contacts.all()], 'balance': str(company.balance),
+        'id': buyer.pk, 'name': buyer.name, 'phone': buyer.phone, 'address': buyer.address,
+        'tax_number': buyer.tax_number, 'comment': buyer.comment, 'balance': str(buyer.balance),
     }
 
 
@@ -165,9 +161,7 @@ def deal_data(deal):
     paid = balance_paid + direct_paid
     owed = ZERO if deal.status == SalesDeal.CANCELLED else deal.total
     return {
-        'id': deal.pk, 'company_id': deal.company_id, 'contact_id': deal.contact_id,
-        'company_name': deal.company.name if deal.company_id else '',
-        'customer_name': deal.company.name if deal.company_id else deal.contact.full_name, 'status': deal.status,
+        'id': deal.pk, 'buyer_id': deal.buyer_id, 'customer_name': deal.buyer.name, 'status': deal.status,
         'comment': deal.comment, 'terms': deal.terms, 'advance_percent': str(deal.advance_percent) if deal.advance_percent is not None else '',
         'planned_date': deal.planned_date.isoformat() if deal.planned_date else '',
         'shipment_date': deal.shipment_date.isoformat() if deal.shipment_date else '',
@@ -184,7 +178,7 @@ def deal_data(deal):
 
 
 def all_deals():
-    return SalesDeal.objects.select_related('company', 'contact').prefetch_related('lines__product', 'payments__created_by')
+    return SalesDeal.objects.select_related('buyer').prefetch_related('lines__product', 'payments__created_by')
 
 
 @endpoint(GET='view')
@@ -192,8 +186,7 @@ def overview(request, user, body):
     tanks = ProductionContainer.objects.filter(kind__in=TANK_KINDS, is_active=True).select_related('oil_grade')
     return JsonResponse({
         'currency': 'UZS',
-        'contacts': [contact_data(row) for row in SalesContact.objects.all()],
-        'companies': [company_data(row) for row in SalesCompany.objects.prefetch_related('contacts')],
+        'buyers': [buyer_data(row) for row in SalesBuyer.objects.all()],
         'products': [product_data(row) for row in SalesProduct.objects.prefetch_related('tanks')],
         'deals': [deal_data(row) for row in all_deals()],
         'tanks': [{'id': row.pk, 'name': row.display_name, 'grade': row.oil_grade.name if row.oil_grade else ''} for row in tanks],
@@ -208,30 +201,16 @@ def check_write_method(request, record_id):
 
 
 @endpoint(POST='create', PATCH='update')
-def contact_view(request, user, body, record_id=None):
+def buyer_view(request, user, body, record_id=None):
     check_write_method(request, record_id)
-    contact = SalesContact.objects.select_for_update().get(pk=record_id) if record_id is not None else SalesContact()
-    contact.full_name = text_value(body, 'full_name', 180, required=True)
-    contact.phone = text_value(body, 'phone', 50, required=True)
-    contact.comment = text_value(body, 'comment')
-    contact.save()
-    return JsonResponse(contact_data(contact), status=201 if record_id is None else 200)
-
-
-@endpoint(POST='create', PATCH='update')
-def company_view(request, user, body, record_id=None):
-    check_write_method(request, record_id)
-    company = SalesCompany.objects.select_for_update().get(pk=record_id) if record_id is not None else SalesCompany()
-    company.name = text_value(body, 'name', 180, required=True)
-    company.address = text_value(body, 'address', 300, required=True)
-    company.tax_number = text_value(body, 'tax_number', 32)
-    company.comment = text_value(body, 'comment')
-    contact_ids = identifiers(body.get('contact_ids'))
-    if SalesContact.objects.filter(pk__in=contact_ids).count() != len(contact_ids):
-        raise SalesError('Выбранный контакт не найден.')
-    company.save()
-    company.contacts.set(contact_ids)
-    return JsonResponse(company_data(company), status=201 if record_id is None else 200)
+    buyer = SalesBuyer.objects.select_for_update().get(pk=record_id) if record_id is not None else SalesBuyer()
+    buyer.name = text_value(body, 'name', 180, required=True)
+    buyer.phone = text_value(body, 'phone', 50, required=True)
+    buyer.address = text_value(body, 'address', 300, required=True)
+    buyer.tax_number = text_value(body, 'tax_number', 32)
+    buyer.comment = text_value(body, 'comment')
+    buyer.save()
+    return JsonResponse(buyer_data(buyer), status=201 if record_id is None else 200)
 
 
 def piece_items():
@@ -282,44 +261,38 @@ def read_deal(record_id):
     return all_deals().get(pk=record_id)
 
 
-def wallet_entry(company, deal, kind, amount, user, payment_date, key=None):
-    balance = company.balance + (-amount if kind == SalesPayment.BALANCE else amount)
+def wallet_entry(buyer, deal, kind, amount, user, payment_date, key=None):
+    balance = buyer.balance + (-amount if kind == SalesPayment.BALANCE else amount)
     if not ZERO <= balance <= MAX_MONEY:
-        raise SalesError('Недостаточно средств на балансе клиента или превышен предел суммы.')
-    company.balance = balance
-    company.save(update_fields=['balance'])
+        raise SalesError('Недостаточно средств на балансе покупателя или превышен предел суммы.')
+    buyer.balance = balance
+    buyer.save(update_fields=['balance'])
     return SalesPayment.objects.create(
-        company=company, deal=deal, kind=kind, method='bank', amount=amount,
+        buyer=buyer, deal=deal, kind=kind, method='bank', amount=amount,
         payment_date=payment_date, request_id=key, created_by=user,
     )
 
 
 def release_excess(deal, target, user):
-    if deal.company_id is None:
-        return
     balance_paid, direct_paid = payment_totals(deal.payments.all())
     amount = min(balance_paid, balance_paid + direct_paid - target)
     if amount > ZERO:
-        company = SalesCompany.objects.select_for_update().get(pk=deal.company_id)
-        wallet_entry(company, deal, SalesPayment.BALANCE_RETURN, amount, user, timezone.localdate())
+        buyer = SalesBuyer.objects.select_for_update().get(pk=deal.buyer_id)
+        wallet_entry(buyer, deal, SalesPayment.BALANCE_RETURN, amount, user, timezone.localdate())
 
 
 @endpoint(POST='create', PATCH='update')
 def deal_view(request, user, body, record_id=None):
     check_write_method(request, record_id)
     if record_id is None:
-        company_id, contact_id = body.get('company_id'), body.get('contact_id')
-        if (company_id is None) == (contact_id is None):
-            raise SalesError('Выберите одного покупателя: компанию или контакт.')
-        company = SalesCompany.objects.get(pk=identifier(company_id)) if company_id is not None else None
-        contact = SalesContact.objects.get(pk=identifier(contact_id)) if contact_id is not None else None
-        deal = SalesDeal.objects.create(company=company, contact=contact, created_by=user, comment=text_value(body, 'comment'))
+        buyer = SalesBuyer.objects.get(pk=identifier(body.get('buyer_id')))
+        deal = SalesDeal.objects.create(buyer=buyer, created_by=user, comment=text_value(body, 'comment'))
         return JsonResponse(deal_data(deal), status=201)
     deal = SalesDeal.objects.select_for_update().get(pk=record_id)
     assert_revision(deal, body)
     if deal.status in LOCKED:
         raise SalesError('Отгруженную или отменённую сделку нельзя изменить.', 423)
-    if body.get('company_id', deal.company_id) != deal.company_id or body.get('contact_id', deal.contact_id) != deal.contact_id:
+    if body.get('buyer_id', deal.buyer_id) != deal.buyer_id:
         raise SalesError('Покупателя в созданной сделке нельзя изменить.', 423)
     terms = body.get('terms', '')
     if terms not in ('', 'prepaid', 'postpaid', 'mixed'):
@@ -387,31 +360,34 @@ def cancel_view(request, user, body, record_id):
     return JsonResponse(deal_data(read_deal(deal.pk)))
 
 
-def matching_payment(key, company_id, deal_id, kind, amount, payment_date, method, refund_id=None):
+def matching_payment(key, buyer_id, deal_id, kind, amount, payment_date, method, refund_id=None):
     existing = SalesPayment.objects.filter(request_id=key).first()
     if existing is not None and (
-        existing.company_id, existing.deal_id, existing.kind, existing.amount,
+        existing.buyer_id, existing.deal_id, existing.kind, existing.amount,
         existing.payment_date, existing.method, existing.refund_of_id,
-    ) != (company_id, deal_id, kind, amount, payment_date, method, refund_id):
+    ) != (buyer_id, deal_id, kind, amount, payment_date, method, refund_id):
         raise SalesError('Такой запрос уже использован для другого платежа.', 409)
     return existing
 
 
 @endpoint(GET='view', POST='update')
-def company_payments_view(request, user, body, record_id):
+def buyer_payments_view(request, user, body, record_id):
     if request.method == 'GET':
-        company = SalesCompany.objects.get(pk=record_id)
+        buyer = SalesBuyer.objects.get(pk=record_id)
+        entries = buyer.payments.filter(kind__in=[
+            SalesPayment.DEPOSIT, SalesPayment.BALANCE, SalesPayment.BALANCE_RETURN,
+        ]).select_related('created_by')
         return JsonResponse({
-            'balance': str(company.balance),
-            'payments': [payment_data(row) for row in company.payments.select_related('created_by')],
+            'balance': str(buyer.balance),
+            'payments': [payment_data(row) for row in entries],
         })
-    company = SalesCompany.objects.select_for_update().get(pk=record_id)
+    buyer = SalesBuyer.objects.select_for_update().get(pk=record_id)
     amount = number(body.get('amount'))
     paid_date = date_value(body.get('payment_date'), required=True)
     key = request_key(body)
-    payment = matching_payment(key, company.pk, None, SalesPayment.DEPOSIT, amount, paid_date, 'bank')
+    payment = matching_payment(key, buyer.pk, None, SalesPayment.DEPOSIT, amount, paid_date, 'bank')
     if payment is None:
-        payment = wallet_entry(company, None, SalesPayment.DEPOSIT, amount, user, paid_date, key)
+        payment = wallet_entry(buyer, None, SalesPayment.DEPOSIT, amount, user, paid_date, key)
     return JsonResponse(payment_data(payment), status=201)
 
 
@@ -420,12 +396,9 @@ def deal_payment_view(request, user, body, record_id):
     deal = SalesDeal.objects.select_for_update().get(pk=record_id)
     kind = body.get('kind')
     refund = None
-    direct_methods = ('cash', 'card') if deal.company_id is not None else ('cash', 'card', 'bank')
     if kind == SalesPayment.BALANCE:
-        if deal.company_id is None:
-            raise SalesError('Баланс доступен только компаниям.')
         method = 'bank'
-    elif kind == SalesPayment.DIRECT and body.get('method') in direct_methods:
+    elif kind == SalesPayment.DIRECT and body.get('method') in ('cash', 'card', 'bank'):
         method = body['method']
     elif kind == SalesPayment.REFUND:
         refund = deal.payments.get(pk=identifier(body.get('refund_of')), kind=SalesPayment.DIRECT)
@@ -435,7 +408,7 @@ def deal_payment_view(request, user, body, record_id):
     amount = number(body.get('amount'))
     paid_date = date_value(body.get('payment_date'), required=True)
     key = request_key(body)
-    if matching_payment(key, deal.company_id, deal.pk, kind, amount, paid_date, method, refund.pk if refund else None):
+    if matching_payment(key, deal.buyer_id, deal.pk, kind, amount, paid_date, method, refund.pk if refund else None):
         return JsonResponse(deal_data(read_deal(deal.pk)))
     balance_paid, direct_paid = payment_totals(deal.payments.all())
     target = ZERO if deal.status == SalesDeal.CANCELLED else deal.total
@@ -446,11 +419,11 @@ def deal_payment_view(request, user, body, record_id):
     elif deal.status == SalesDeal.CANCELLED or amount > target - balance_paid - direct_paid:
         raise SalesError('Оплата превышает сумму к оплате или сделка отменена.')
     if kind == SalesPayment.BALANCE:
-        company = SalesCompany.objects.select_for_update().get(pk=deal.company_id)
-        wallet_entry(company, deal, kind, amount, user, paid_date, key)
+        buyer = SalesBuyer.objects.select_for_update().get(pk=deal.buyer_id)
+        wallet_entry(buyer, deal, kind, amount, user, paid_date, key)
     else:
         SalesPayment.objects.create(
-            company_id=deal.company_id, deal=deal, kind=kind, amount=amount, method=method,
+            buyer_id=deal.buyer_id, deal=deal, kind=kind, amount=amount, method=method,
             payment_date=paid_date, refund_of=refund, request_id=key, created_by=user,
         )
     return JsonResponse(deal_data(read_deal(deal.pk)), status=201)

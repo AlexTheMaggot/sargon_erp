@@ -173,30 +173,6 @@ button.sales-card:focus-visible { outline: 2px solid #047857; outline-offset: 2p
 
 .crud-form .sales-multi input, .crud-form .sales-check input { width: auto; }
 
-.sales-buyer {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  border: 0;
-  margin: 0;
-  padding: 0;
-}
-
-.sales-buyer legend { padding: 0 0 6px; }
-
-.crud-form .sales-buyer label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border: 1px solid #c9ded4;
-  border-radius: 8px;
-  cursor: pointer;
-}
-
-.sales-buyer label:has(input:checked) { background: #e5f5ec; border-color: #047857; }
-.crud-form .sales-buyer input { width: auto; margin: 0; accent-color: #047857; }
-
 .sales-search .supplier-results {
   grid-template-columns: minmax(0, 1fr);
 }

@@ -11,7 +11,7 @@ from django.utils import timezone
 from .auth import create_access_token
 from .models import (
     AccessGroup, GroupModuleAccess, InventoryCategory, InventoryItem, MaterialMovement, Module,
-    Permission, ProductionContainer, SalesCompany, SalesDeal, SalesPayment, UnitOfMeasure, Warehouse,
+    Permission, ProductionContainer, SalesBuyer, SalesDeal, SalesPayment, UnitOfMeasure, Warehouse,
     WarehouseBalance, WarehouseDocument,
 )
 
@@ -23,11 +23,11 @@ class SalesTests(TestCase):
         self.manager.access_profile.group = group
         self.manager.access_profile.save()
         self.date = timezone.localdate().isoformat()
-        contact = self.sales('POST', 'contacts/', {'full_name': 'Тестовый контакт', 'phone': '+99800'}).json()
-        self.contact = contact['id']
-        self.company = self.sales('POST', 'companies/', {
-            'name': 'Тестовая компания', 'address': 'Тестовый адрес', 'contact_ids': [contact['id']],
-        }).json()['id']
+        self.buyer_body = {'name': 'Тестовый покупатель', 'phone': '+99800', 'address': 'Тестовый адрес'}
+        self.buyer = self.sales('POST', 'buyers/', self.buyer_body, status=201).json()['id']
+        self.other_buyer = self.sales('POST', 'buyers/', {
+            'name': 'Другой покупатель', 'phone': '+99801', 'address': 'Другой адрес',
+        }, status=201).json()['id']
         self.stockroom = Warehouse.objects.create(name='Тестовый склад продаж')
         unit, _ = UnitOfMeasure.objects.get_or_create(symbol='шт', defaults={'name': 'Штуки продаж'})
         category = InventoryCategory.objects.create(name='Тестовая категория продаж')
@@ -52,8 +52,8 @@ class SalesTests(TestCase):
             self.assertEqual(result.status_code, status, result.content)
         return result
 
-    def draft(self):
-        return self.sales('POST', 'deals/', {'company_id': self.company}, status=201).json()
+    def draft(self, buyer=None):
+        return self.sales('POST', 'deals/', {'buyer_id': buyer or self.buyer}, status=201).json()
 
     def edit(self, deal, lines, terms='postpaid', **kwargs):
         return self.sales('PATCH', f"deals/{deal['id']}/", {
@@ -72,15 +72,15 @@ class SalesTests(TestCase):
             'amount': str(amount), 'method': method, **kwargs,
         }, status=status)
 
-    def deposit(self, amount, key=None, status=201):
-        return self.sales('POST', f'companies/{self.company}/payments/', {
+    def deposit(self, amount, key=None, status=201, buyer=None):
+        return self.sales('POST', f'buyers/{buyer or self.buyer}/payments/', {
             'request_id': key or str(uuid4()), 'payment_date': self.date, 'amount': str(amount),
         }, status=status)
 
     def balance(self, item):
         return WarehouseBalance.objects.get(warehouse=self.stockroom, item=item)
 
-    def test_access_and_company_requires_at_least_one_contact(self):
+    def test_sales_access(self):
         outsider = get_user_model().objects.create_user('sales-outsider-test')
         self.sales('GET', '', user=outsider, status=403)
         other_manager = get_user_model().objects.create_user('sales-other-manager-test')
@@ -89,13 +89,29 @@ class SalesTests(TestCase):
         deal = self.draft()
         self.assertEqual(self.sales('GET', '', user=other_manager, status=200).json()['deals'][0]['id'], deal['id'])
         self.sales('PATCH', f"deals/{deal['id']}/", {'revision': deal['revision']}, user=other_manager, status=200)
-        self.sales('POST', 'companies/', {'name': 'Без контакта', 'address': 'Адрес', 'contact_ids': []}, status=400)
+        self.sales('GET', f'buyers/{self.buyer}/payments/', user=outsider, status=403)
         group = AccessGroup.objects.create(name='Только создание продаж')
         link = GroupModuleAccess.objects.create(group=group, module=Module.objects.get(code='sales'))
         link.permissions.add(Permission.objects.get(code='create'))
         outsider.access_profile.group = group
         outsider.access_profile.save()
-        self.sales('POST', f'companies/{self.company}/', {}, user=outsider, status=405)
+        self.sales('POST', f'buyers/{self.buyer}/', {}, user=outsider, status=405)
+        self.sales('PATCH', f'buyers/{self.buyer}/', self.buyer_body, user=outsider, status=403)
+
+    def test_buyer_requires_name_phone_and_address_on_create_and_edit(self):
+        for field in self.buyer_body:
+            with self.subTest(field=field):
+                body = {**self.buyer_body, field: ' '}
+                self.sales('POST', 'buyers/', body, status=400)
+                self.sales('PATCH', f'buyers/{self.buyer}/', body, status=400)
+        buyer = self.sales('PATCH', f'buyers/{self.buyer}/', {
+            **self.buyer_body, 'name': 'Новое имя', 'tax_number': '', 'comment': '', 'balance': '900',
+        }, status=200).json()
+        self.assertEqual((buyer['name'], buyer['balance']), ('Новое имя', '0.00'))
+        overview = self.sales('GET', '', status=200).json()
+        self.assertEqual(len(overview['buyers']), 2)
+        self.assertNotIn('companies', overview)
+        self.assertNotIn('contacts', overview)
 
     def test_kanban_price_snapshot_and_postpayment_debt(self):
         deal = self.draft()
@@ -110,7 +126,7 @@ class SalesTests(TestCase):
         self.assertEqual(deal['debt'], '0.00')
         deal = self.ship(deal, [self.tank.pk]).json()
         self.assertEqual((deal['status'], deal['debt'], deal['shipment_date']), ('shipped', '94.50', self.date))
-        self.assertEqual(SalesCompany.objects.get(pk=self.company).balance, Decimal('0.00'))
+        self.assertEqual(SalesBuyer.objects.get(pk=self.buyer).balance, Decimal('0.00'))
         self.sales('POST', f"deals/{deal['id']}/cancel/", {'revision': deal['revision']}, status=423)
         self.sales('PATCH', f"deals/{deal['id']}/", {'revision': deal['revision']}, status=423)
         self.ship(deal, [self.tank.pk], status=423)
@@ -121,35 +137,38 @@ class SalesTests(TestCase):
 
     def test_exactly_one_buyer_and_cannot_change_after_creation(self):
         self.sales('POST', 'deals/', {}, status=400)
-        self.sales('POST', 'deals/', {'company_id': self.company, 'contact_id': self.contact}, status=400)
-        deal = self.sales('POST', 'deals/', {'contact_id': self.contact}, status=201).json()
-        self.assertEqual(deal['contact_id'], self.contact)
-        self.assertIsNone(deal['company_id'])
-        self.assertEqual(deal['customer_name'], 'Тестовый контакт')
+        deal = self.draft(self.other_buyer)
+        self.assertEqual(deal['buyer_id'], self.other_buyer)
+        self.assertNotIn('company_id', deal)
+        self.assertNotIn('contact_id', deal)
+        self.assertEqual(deal['customer_name'], 'Другой покупатель')
         self.sales('PATCH', f"deals/{deal['id']}/", {
-            'revision': deal['revision'], 'contact_id': None, 'company_id': self.company,
+            'revision': deal['revision'], 'buyer_id': self.buyer,
         }, status=423)
         with self.assertRaises(IntegrityError), transaction.atomic():
             SalesDeal.objects.create()
-        with self.assertRaises(IntegrityError), transaction.atomic():
-            SalesDeal.objects.create(company_id=self.company, contact_id=self.contact)
 
-    def test_individual_payment_and_refund_stay_on_the_deal(self):
+    def test_each_buyer_has_an_independent_balance_and_direct_payments_stay_on_the_deal(self):
         self.deposit(100)
-        deal = self.sales('POST', 'deals/', {'contact_id': self.contact}, status=201).json()
-        other_deal = self.sales('POST', 'deals/', {'contact_id': self.contact}, status=201).json()
+        deal = self.draft(self.other_buyer)
+        other_deal = self.draft(self.other_buyer)
         deal = self.edit(deal, [{'product_id': self.bulk, 'quantity': '10', 'price': '10'}])
         self.payment(deal, 'balance', 10, status=400)
-        self.payment(deal, 'direct', 40, method='card')
+        self.deposit(20, buyer=self.other_buyer)
+        self.payment(deal, 'balance', 10)
+        self.payment(deal, 'direct', 30, method='card')
         paid = self.payment(deal, 'direct', 10, method='bank').json()
-        deal = self.edit(deal, [{**deal['lines'][0], 'quantity': '4'}])
+        deal = self.edit(deal, [{**deal['lines'][0], 'quantity': '3'}])
         self.assertEqual(deal['overpayment'], '10.00')
-        transfer = next(row for row in paid['payments'] if row['method'] == 'bank')
+        transfer = next(row for row in paid['payments'] if row['method'] == 'bank' and row['kind'] == 'direct')
         self.payment(deal, 'refund', 10, refund_of=transfer['id'])
         shipped = self.ship(deal, [self.tank.pk]).json()
-        self.assertEqual((shipped['paid'], shipped['debt'], shipped['overpayment']), ('40.00', '0.00', '0.00'))
-        self.assertEqual(SalesCompany.objects.get(pk=self.company).balance, 100)
-        self.assertFalse(SalesPayment.objects.filter(deal_id=deal['id'], company__isnull=False).exists())
+        self.assertEqual((shipped['paid'], shipped['debt'], shipped['overpayment']), ('30.00', '0.00', '0.00'))
+        self.assertEqual(SalesBuyer.objects.get(pk=self.buyer).balance, 100)
+        history = self.sales('GET', f'buyers/{self.other_buyer}/payments/', status=200).json()
+        self.assertEqual(history['balance'], '20.00')
+        self.assertCountEqual([row['kind'] for row in history['payments']], ['deposit', 'balance', 'balance_return'])
+        self.assertFalse(SalesPayment.objects.filter(deal_id=deal['id']).exclude(buyer_id=self.other_buyer).exists())
         self.assertFalse(SalesPayment.objects.filter(deal_id=other_deal['id']).exists())
 
     def test_balance_and_mixed_payments_refund_only_actual_cash(self):
@@ -164,10 +183,10 @@ class SalesTests(TestCase):
         self.payment(deal, 'balance', 25)
         self.payment(deal, 'direct', 30, method='card')
         paid = self.payment(deal, 'direct', 20).json()
-        self.assertEqual(SalesCompany.objects.get(pk=self.company).balance, 45)
+        self.assertEqual(SalesBuyer.objects.get(pk=self.buyer).balance, 45)
         deal = self.edit(deal, [{**deal['lines'][0], 'quantity': '4'}])
         self.assertEqual((deal['paid'], deal['overpayment']), ('50.00', '10.00'))
-        self.assertEqual(SalesCompany.objects.get(pk=self.company).balance, 70)
+        self.assertEqual(SalesBuyer.objects.get(pk=self.buyer).balance, 70)
         cancelled = self.sales('POST', f"deals/{deal['id']}/cancel/", {'revision': deal['revision']}, status=200).json()
         self.assertEqual((cancelled['status'], cancelled['overpayment']), ('cancelled', '50.00'))
         cash = next(row for row in paid['payments'] if row['method'] == 'cash')
@@ -177,7 +196,7 @@ class SalesTests(TestCase):
         self.payment(cancelled, 'refund', 20, refund_of=cash['id'], key=refund_key, status=200)
         self.assertEqual(SalesPayment.objects.filter(kind='refund').count(), 1)
         self.sales('POST', f"deals/{second_deal['id']}/cancel/", {'revision': second_deal['revision']}, status=200)
-        self.assertEqual(SalesCompany.objects.get(pk=self.company).balance, 100)
+        self.assertEqual(SalesBuyer.objects.get(pk=self.buyer).balance, 100)
 
     def test_packaged_goods_only_require_a_warehouse_item(self):
         overview = self.sales('GET', '', status=200).json()
@@ -227,6 +246,59 @@ class SalesTests(TestCase):
             content_type='application/json', **auth,
         )
         self.assertEqual(response.status_code, 400, response.content)
+
+
+class SalesBuyersMigrationTests(TransactionTestCase):
+    def test_preserves_company_balance_contact_deal_and_shipment(self):
+        before = [('api', '0071_supplier_settlements')]
+        after = [('api', '0072_unify_sales_buyers')]
+        executor = MigrationExecutor(connection)
+        executor.migrate(before)
+        old = executor.loader.project_state(before).apps.get_model
+        try:
+            contact = old('api', 'SalesContact').objects.create(full_name='Previous customer', phone='+99801')
+            company = old('api', 'SalesCompany').objects.create(
+                name='Previous company', address='Company address', balance=75, comment='Original note',
+            )
+            company.contacts.add(contact)
+            company_deal = old('api', 'SalesDeal').objects.create(company=company)
+            day = timezone.localdate()
+            shipped = old('api', 'SalesDeal').objects.create(
+                contact=contact, status='shipped', shipment_date=day, shipped_at=timezone.now(), total=100,
+            )
+            payments = old('api', 'SalesPayment').objects
+            deposit = payments.create(company=company, kind='deposit', method='bank', amount=75, payment_date=day)
+            direct = payments.create(deal=shipped, kind='direct', method='card', amount=100, payment_date=day)
+            tank = old('api', 'ProductionContainer').objects.create(
+                kind='finished_diesel_tank', number=141, system_code='migration-sales-buyer',
+                capacity_liters=200, current_volume_liters=90,
+            )
+            movement = old('api', 'MaterialMovement').objects.create(
+                movement_number='previous-sale', movement_type='sales_shipment', source_container=tank,
+                volume_liters=10, source_volume_before=100, source_volume_after=90,
+            )
+            product = old('api', 'SalesProduct').objects.create(
+                name='Previous product', kind='bulk', price=10, tank_kind=tank.kind,
+            )
+            line = old('api', 'SalesDealLine').objects.create(
+                deal=shipped, product=product, product_name=product.name, tank=tank,
+                quantity=10, price=10, total=100, material_movement=movement,
+            )
+        finally:
+            MigrationExecutor(connection).migrate(after)
+        self.assertEqual(SalesBuyer.objects.count(), 2)
+        migrated_company = SalesBuyer.objects.get(pk=company.pk)
+        self.assertEqual((migrated_company.phone, migrated_company.balance), (contact.phone, 75))
+        self.assertIn(contact.full_name, migrated_company.comment)
+        self.assertIn('Original note', migrated_company.comment)
+        self.assertEqual(SalesDeal.objects.get(pk=company_deal.pk).buyer_id, company.pk)
+        self.assertEqual(SalesPayment.objects.get(pk=deposit.pk).buyer_id, company.pk)
+        migrated_deal = SalesDeal.objects.get(pk=shipped.pk)
+        self.assertNotEqual(migrated_deal.buyer_id, company.pk)
+        self.assertEqual((migrated_deal.buyer.name, migrated_deal.buyer.address), (contact.full_name, ''))
+        self.assertEqual(SalesPayment.objects.get(pk=direct.pk).buyer_id, migrated_deal.buyer_id)
+        self.assertEqual(migrated_deal.lines.get(pk=line.pk).material_movement_id, movement.pk)
+        self.assertEqual(ProductionContainer.objects.get(pk=tank.pk).current_volume_liters, 90)
 
 
 class RetireSalesPackagingMigrationTests(TransactionTestCase):

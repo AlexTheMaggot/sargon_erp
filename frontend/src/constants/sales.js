@@ -2,8 +2,7 @@ export const salesModule = 'sales'
 export const salesPages = [
   { path: '/sales', label: 'Сделки', section: 'deals' },
   { path: '/sales/products', label: 'Каталог продаж', section: 'products' },
-  { path: '/sales/companies', label: 'Компании', section: 'companies' },
-  { path: '/sales/contacts', label: 'Контакты', section: 'contacts' },
+  { path: '/sales/buyers', label: 'Покупатели', section: 'buyers' },
 ]
 
 export const salesStages = [
@@ -15,8 +14,7 @@ export const salesTerms = [
 ]
 
 export const emptySalesForms = {
-  contacts: { full_name: '', phone: '', comment: '' },
-  companies: { name: '', address: '', tax_number: '', comment: '', contact_ids: [] },
+  buyers: { name: '', phone: '', address: '', tax_number: '', comment: '' },
   products: { name: '', kind: 'bulk', price: '', tank_ids: [], item_id: '', is_active: true },
-  deals: { buyer_type: 'company', buyer_id: '', comment: '' },
+  deals: { buyer_id: '', comment: '' },
 }
