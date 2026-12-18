@@ -523,9 +523,10 @@ class MCPPostgreSQLTests(unittest.IsolatedAsyncioTestCase):
             authorization = await browser.get(url + '/mcp/oauth/authorize', params=parameters)
         self.assertEqual(authorization.status_code, 200, authorization.text[:250])
         csrf = browser.cookies.get('csrftoken')
-        forged = await browser.post(url + '/mcp/oauth/authorize', data={**parameters, 'allow': 'true'}, headers={'Origin': url})
+        consent_parameters = {key: value for key, value in parameters.items() if key != 'ui_locales'}
+        forged = await browser.post(url + '/mcp/oauth/authorize', data={**consent_parameters, 'allow': 'true'}, headers={'Origin': url})
         self.assertEqual(forged.status_code, 403)
-        approved = await browser.post(url + '/mcp/oauth/authorize', data={**parameters, 'allow': 'true', 'csrfmiddlewaretoken': csrf},
+        approved = await browser.post(url + '/mcp/oauth/authorize', data={**consent_parameters, 'allow': 'true', 'csrfmiddlewaretoken': csrf},
                                       headers={'Origin': url})
         self.assertEqual(approved.status_code, 302, approved.text[:250])
         callback = urlsplit(approved.headers['location'])
@@ -565,6 +566,7 @@ class MCPPostgreSQLTests(unittest.IsolatedAsyncioTestCase):
                 parsed = urlsplit(authorization_url)
                 self.assertEqual(parsed._replace(query='').geturl(), url + '/mcp/oauth/authorize')
                 parameters = {key: values[0] for key, values in parse_qs(parsed.query).items()}
+                parameters['ui_locales'] = 'ru-RU'
                 async with httpx2.AsyncClient(trust_env=False) as browser:
                     result = await self.approve_oauth_request(browser, url, parameters)
                 callback = AuthorizationCodeResult(code=result['code'][0], state=result['state'][0], iss=result['iss'][0])

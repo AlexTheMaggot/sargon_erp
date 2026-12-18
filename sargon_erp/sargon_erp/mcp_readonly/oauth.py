@@ -192,12 +192,17 @@ class MCPAuthorizationView(AuthorizationView):
         allowed = set(AUTH_FIELDS) | AUTH_OPTIONAL_FIELDS
         if request.method == 'POST':
             allowed |= {'allow', 'csrfmiddlewaretoken', 'nonce', 'claims'}
+        else:
+            allowed.add('ui_locales')
         required = set(AUTH_FIELDS) - ({'scope'} if request.method == 'GET' else set())
         if (set(params) - allowed or not required <= set(params)
                 or any(len(values) != 1 for _, values in params.lists())):
             return error_response('invalid_request')
         values = {field: params.get(field, READ_SCOPE) for field in AUTH_FIELDS}
         values['scope'] = ' '.join(sorted(values['scope'].split()))
+        locales = params.get('ui_locales', '')
+        if locales and (len(locales) > 128 or not re.fullmatch(r'[A-Za-z0-9-]+(?: [A-Za-z0-9-]+)*', locales)):
+            return error_response('invalid_request')
         if (values['client_id'] != config.client_id or values['redirect_uri'] != config.redirect_uri
                 or values['resource'] != config.resource or values['response_type'] != 'code'
                 or values['code_challenge_method'] != 'S256' or not re.fullmatch(r'[A-Za-z0-9_-]{43}', values['code_challenge'])
