@@ -29,10 +29,10 @@ TOKEN_FIELDS = {'grant_type', 'code', 'code_verifier', 'redirect_uri', 'resource
 REVOKE_FIELDS = {'token', 'token_type_hint', 'client_id', 'client_secret'}
 
 
-def secure_response(result, *, callback_origin=None):
+def secure_response(result, *, callback_origin=None, browser_form=False):
     result['Cache-Control'] = 'no-store'
     result['Pragma'] = 'no-cache'
-    result['Referrer-Policy'] = 'no-referrer'
+    result['Referrer-Policy'] = 'same-origin' if browser_form else 'no-referrer'
     result['X-Frame-Options'] = 'DENY'
     form_targets = "'self'" + (f' {callback_origin}' if callback_origin else '')
     result['Content-Security-Policy'] = f"default-src 'none'; style-src 'self'; form-action {form_targets}; frame-ancestors 'none'; base-uri 'none'"
@@ -169,7 +169,7 @@ class MCPLoginView(LoginView):
             return error_response('not_found', 404)
         if request.method == 'POST' and (request.GET or not form_request(request)):
             return error_response('invalid_request')
-        return secure_response(super().dispatch(request, *args, **kwargs))
+        return secure_response(super().dispatch(request, *args, **kwargs), browser_form=True)
 
     def get_redirect_url(self):
         destination = super().get_redirect_url()
@@ -226,7 +226,7 @@ class MCPAuthorizationView(AuthorizationView):
                     return error_response('invalid_request')
         callback = urlsplit(config.redirect_uri)
         return secure_response(super().dispatch(request, *args, **kwargs),
-                               callback_origin=f'{callback.scheme}://{callback.netloc}')
+                               callback_origin=f'{callback.scheme}://{callback.netloc}', browser_form=True)
 
     def redirect(self, redirect_to, application):
         config = oauth_configuration()

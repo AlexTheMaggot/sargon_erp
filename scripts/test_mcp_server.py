@@ -514,6 +514,8 @@ class MCPPostgreSQLTests(unittest.IsolatedAsyncioTestCase):
         if authorization.status_code == 302 and '/mcp/oauth/login' in authorization.headers['location']:
             login = await browser.get(url + authorization.headers['location']) if authorization.headers['location'].startswith('/') else await browser.get(authorization.headers['location'])
             self.assertEqual(login.status_code, 200)
+            self.assertEqual(login.headers['Referrer-Policy'], 'same-origin')
+            self.assertIn('name="csrfmiddlewaretoken"', login.text)
             csrf = browser.cookies.get('csrftoken')
             self.assertIsNotNone(csrf)
             logged_in = await browser.post(url + '/mcp/oauth/login', data={'username': username,
@@ -522,8 +524,13 @@ class MCPPostgreSQLTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(logged_in.status_code, 302)
             authorization = await browser.get(url + '/mcp/oauth/authorize', params=parameters)
         self.assertEqual(authorization.status_code, 200, authorization.text[:250])
+        self.assertEqual(authorization.headers['Referrer-Policy'], 'same-origin')
+        self.assertIn('name="csrfmiddlewaretoken"', authorization.text)
         csrf = browser.cookies.get('csrftoken')
         consent_parameters = {key: value for key, value in parameters.items() if key != 'ui_locales'}
+        opaque_origin = await browser.post(url + '/mcp/oauth/authorize', data={**consent_parameters, 'allow': 'true',
+                                           'csrfmiddlewaretoken': csrf}, headers={'Origin': 'null'})
+        self.assertEqual(opaque_origin.status_code, 403)
         forged = await browser.post(url + '/mcp/oauth/authorize', data={**consent_parameters, 'allow': 'true'}, headers={'Origin': url})
         self.assertEqual(forged.status_code, 403)
         approved = await browser.post(url + '/mcp/oauth/authorize', data={**consent_parameters, 'allow': 'true', 'csrfmiddlewaretoken': csrf},
