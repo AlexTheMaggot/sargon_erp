@@ -8,7 +8,9 @@ export async function apiRequest(path, token, options = {}) {
 
   const data = await parseResponseJson(response)
   if (!response.ok) {
-    throw new Error(data.detail || t('Ошибка запроса'))
+    const error = new Error(data.detail || t('Ошибка запроса'))
+    if (Array.isArray(data.balance_warnings)) error.balanceWarnings = data.balance_warnings
+    throw error
   }
 
   return data

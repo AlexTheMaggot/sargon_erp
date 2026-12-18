@@ -45,11 +45,12 @@ def _summary(measurements):
     expected = sum((line.expected_liters for line in comparable), Decimal('0.000'))
     difference = sum((line.actual_liters - line.expected_liters for line in comparable), Decimal('0.000'))
     absolute = sum((abs(line.actual_liters - line.expected_liters) for line in comparable), Decimal('0.000'))
+    baseline = sum((abs(line.expected_liters) for line in comparable), Decimal('0.000'))
 
     def percentage(volume):
-        if not expected:
+        if not baseline:
             return None
-        rounded = (volume * 100 / expected).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        rounded = (volume * 100 / baseline).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
         return str(rounded or Decimal('0.00'))
 
     return {
@@ -190,8 +191,8 @@ def _save(reconciliation_id, base_revision_id, submissions, user):
     )}
     measurements = []
     remaining_products = set(_equipment().filter(
-        kind__in=SHARED_KINDS, current_volume_liters__gt=0,
-    ).exclude(pk__in=containers).order_by().values_list('oil_product', flat=True))
+        kind__in=SHARED_KINDS,
+    ).exclude(current_volume_liters=0).exclude(pk__in=containers).order_by().values_list('oil_product', flat=True))
     for container_id, (actual, product, version) in submissions.items():
         container = containers[container_id]
         if container.updated_at.isoformat() != version:

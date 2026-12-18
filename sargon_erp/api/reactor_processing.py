@@ -7,6 +7,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from .models import ContainerMeasurement, MaterialMovement, ProductionContainer, ReceiverRun
 from .oil_processing import lock_oil_line
+from .processing_balances import balance_error, balance_warnings
 
 
 MODULE_CODE = 'reactor-receivers'
@@ -238,11 +239,11 @@ def reactor_outlet_view(request, module_code, destination_kind, movement_type, p
         tank = equipment.get(tank_id)
         if reactor is None or reactor.kind != REACTOR_KIND or tank is None or tank.kind != destination_kind:
             return _json_error(INVALID_OPERATION, 400)
-        if not run and volume > reactor.capacity_liters:
-            return _json_error('Объём движения превышает вместимость реактора.', 400)
         before = tank.current_volume_liters
-        if before + volume > tank.capacity_liters:
-            return _json_error('Destination tank capacity would be exceeded.', 400)
+        warnings = balance_warnings(None if run else reactor, tank, volume, source_known=False)
+        error = balance_error(body, warnings, before + volume)
+        if error:
+            return error
 
         movement = MaterialMovement.objects.create(
             movement_number=_movement_number(), movement_type=movement_type, source_container=None if run else reactor,
@@ -251,12 +252,13 @@ def reactor_outlet_view(request, module_code, destination_kind, movement_type, p
             source_snapshot=f'{reactor.display_name} · {RUSSIAN_RECEIVER} №{run.number}' if run else reactor.display_name,
             destination_snapshot=tank.display_name,
             destination_volume_before=before, destination_volume_after=before + volume,
+            balance_warnings=warnings,
         )
         tank.current_volume_liters += volume
         tank.save(update_fields=['current_volume_liters', 'updated_at'])
         if not run:
             reactor.save(update_fields=['updated_at'])
         _audit_operation('movement_created', 'material_movement', movement.pk, user, {
-            'movement_number': movement.movement_number, 'volume_liters': str(volume),
+            'movement_number': movement.movement_number, 'volume_liters': str(volume), 'balance_warnings': warnings,
         })
         return JsonResponse(_serialize_movement(movement), status=201)

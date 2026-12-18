@@ -321,6 +321,21 @@ class ProductionAccountingTests(TestCase):
         self.assertEqual(self.boiler.current_volume_liters, Decimal('75.125'))
         self.assertEqual(MaterialMovement.objects.filter(idempotency_key='test-operation-key').count(), 1)
 
+    def test_confirmed_movement_from_empty_tank_can_overfill_boiler(self):
+        self.tank.current_volume_liters = 0
+        self.tank.save(update_fields=['current_volume_liters'])
+        payload = {'source_tank_id': self.tank.pk, 'destination_boiler_id': self.boiler.pk,
+                   'volume_liters': '600', 'idempotency_key': 'confirmed-balance-warning'}
+        url = '/api/processing/movements/tank-to-boiler/'
+        self.assertEqual(self.post_json(url, payload).status_code, 400)
+        result = self.post_json(url, {**payload, 'confirm_balance_warnings': True})
+        self.assertEqual(result.status_code, 201, result.content)
+        self.assertEqual(result.json()['balance_warnings'], ['insufficient_source', 'destination_overflow'])
+        self.tank.refresh_from_db()
+        self.boiler.refresh_from_db()
+        self.assertEqual(self.tank.current_volume_liters, -600)
+        self.assertEqual(self.boiler.current_volume_liters, 600)
+
     def test_admin_compensation_reverses_movement_once(self):
         self.tank.current_volume_liters = Decimal('100.000')
         self.tank.save(update_fields=['current_volume_liters'])

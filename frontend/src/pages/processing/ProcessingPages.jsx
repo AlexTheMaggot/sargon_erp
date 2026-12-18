@@ -11,6 +11,7 @@ import { oilContainerConfig, oilFinishingForms } from '../../constants/oilFinish
 import { oilManufacturingMovements } from '../../constants/oilManufacturing'
 import { workshopTankTransfers } from '../../constants/workshopTankTransfers'
 import { createIdempotencyKey, formatDateTime, formatReceiver, formatVolume } from './processingFormat'
+import { formatBalanceWarnings } from '../../api/processingBalances'
 
 const emptyContainerForm = {
   id: null,
@@ -32,6 +33,7 @@ const emptyJournalFilters = {
   user: '',
   number: '',
   volume: '',
+  balance_warnings: '',
 }
 
 export function ProcessingPageHeader({ description, showEyebrow = true, title }) {
@@ -276,8 +278,8 @@ export function BoilerLoadingPage({ onLogout, token, user }) {
   }))
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [createdMovement, setCreatedMovement] = useState(null)
-  const availableTanks = receivingTanks.filter((tank) => tank.is_active && Number(tank.current_volume_liters) > 0)
-  const availableBoilers = boilers.filter((boiler) => boiler.is_active && boiler.can_receive)
+  const availableTanks = receivingTanks.filter((tank) => tank.is_active)
+  const availableBoilers = boilers.filter((boiler) => boiler.is_active)
   const selectedTank = receivingTanks.find((tank) => String(tank.id) === String(form.source_tank_id))
   const selectedBoiler = boilers.find((boiler) => String(boiler.id) === String(form.destination_boiler_id))
   const volume = Number(form.volume_liters)
@@ -289,7 +291,7 @@ export function BoilerLoadingPage({ onLogout, token, user }) {
   const hasPositiveVolume = Number.isFinite(volume) && volume > 0
   const exceedsSource = hasPositiveVolume && volume > sourceVolume
   const exceedsDestination = hasPositiveVolume && destinationFreeVolume !== null && volume > destinationFreeVolume
-  const canSubmit = Boolean(selectedTank && selectedBoiler && hasPositiveVolume && !exceedsSource && !exceedsDestination && !isSubmitting)
+  const canSubmit = Boolean(selectedTank?.is_active && selectedBoiler?.is_active && hasPositiveVolume && !isSubmitting)
 
   async function handleSubmit(event) {
     event.preventDefault()
@@ -368,7 +370,7 @@ export function BoilerLoadingPage({ onLogout, token, user }) {
 
             {exceedsSource && <p className="access-error">{t('Указанный объём превышает остаток выбранного приёмного бака.')}</p>}
             {exceedsDestination && <p className="access-error">{t('Указанный объём превышает свободное место выбранного котла.')}</p>}
-            {!availableTanks.length && <p className="empty-state">{t('Нет активных приёмных баков с доступным маслом.')}</p>}
+            {!availableTanks.length && <p className="empty-state">{t('Нет активных приёмных баков.')}</p>}
             {!availableBoilers.length && <p className="empty-state">{t('Нет активных котлов, доступных для загрузки.')}</p>}
 
             <div className="form-actions">
@@ -399,7 +401,7 @@ export function BoilerLoadingPage({ onLogout, token, user }) {
                 <span>{t('Приёмный бак')}</span>
                 <strong>{t(selectedTank?.name) || t('Не выбран')}</strong>
                 <small>{t('Сейчас: ')}{formatVolume(selectedTank?.current_volume_liters)}</small>
-                <small>{t('Останется: ')}{selectedTank && hasPositiveVolume && !exceedsSource ? formatVolume(sourceVolume - volume) : '—'}</small>
+                <small>{t('Останется: ')}{selectedTank && hasPositiveVolume ? formatVolume(sourceVolume - volume) : '—'}</small>
               </div>
               <span aria-hidden="true" className="movement-preview-arrow">→</span>
               <div>
@@ -437,7 +439,7 @@ export function WorkshopLoadingPage({ onLogout, token, user }) {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [createdMovement, setCreatedMovement] = useState(null)
   const canCreate = Boolean(user?.is_admin || user?.access?.['workshop-loading']?.includes('create'))
-  const availableBoilers = boilers.filter((boiler) => boiler.is_active && Number(boiler.current_volume_liters) > 0)
+  const availableBoilers = boilers.filter((boiler) => boiler.is_active)
   const availableWorkshops = processingWorkshops.filter((workshop) => workshop.is_active && workshop.can_receive)
   const selectedBoiler = boilers.find((boiler) => String(boiler.id) === String(form.source_boiler_id))
   const selectedWorkshop = processingWorkshops.find((workshop) => String(workshop.id) === String(form.destination_workshop_id))
@@ -447,7 +449,7 @@ export function WorkshopLoadingPage({ onLogout, token, user }) {
   const hasPositiveVolume = Number.isFinite(volume) && volume > 0
   const exceedsSource = hasPositiveVolume && volume > sourceVolume
   const exceedsDestination = hasPositiveVolume && volume > destinationCapacity
-  const canSubmit = Boolean(canCreate && selectedBoiler && selectedWorkshop && hasPositiveVolume && !exceedsSource && !exceedsDestination && !isSubmitting)
+  const canSubmit = Boolean(canCreate && selectedBoiler?.is_active && selectedWorkshop?.can_receive && hasPositiveVolume && !isSubmitting)
 
   async function handleSubmit(event) {
     event.preventDefault()
@@ -526,7 +528,7 @@ export function WorkshopLoadingPage({ onLogout, token, user }) {
 
             {exceedsSource && <p className="access-error">{t('Указанный объём превышает остаток выбранного котла.')}</p>}
             {exceedsDestination && <p className="access-error">{t('Объём движения превышает вместимость реактора.')}</p>}
-            {!availableBoilers.length && <p className="empty-state">{t('Нет активных котлов с доступным маслом.')}</p>}
+            {!availableBoilers.length && <p className="empty-state">{t('Нет активных котлов.')}</p>}
             {!availableWorkshops.length && <p className="empty-state">{t('Нет активных реакторов переработки.')}</p>}
 
             <div className="form-actions">
@@ -557,7 +559,7 @@ export function WorkshopLoadingPage({ onLogout, token, user }) {
                 <span>{t('Котёл первичного прогрева')}</span>
                 <strong>{t(selectedBoiler?.name) || t('Не выбран')}</strong>
                 <small>{t('Сейчас: ')}{formatVolume(selectedBoiler?.current_volume_liters)}</small>
-                <small>{t('Останется: ')}{selectedBoiler && hasPositiveVolume && !exceedsSource ? formatVolume(sourceVolume - volume) : '—'}</small>
+                <small>{t('Останется: ')}{selectedBoiler && hasPositiveVolume ? formatVolume(sourceVolume - volume) : '—'}</small>
               </div>
               <span aria-hidden="true" className="movement-preview-arrow">→</span>
               <div>
@@ -606,7 +608,7 @@ export function WorkshopTankLoadingPage({ config, onLogout, token, user }) {
   const [createdMovement, setCreatedMovement] = useState(null)
   const sources = config.receiver ? receiverRuns : processingWorkshops.filter((workshop) => workshop.is_active)
   const sourceName = (source) => config.receiver ? formatReceiver(source) : t(source.name)
-  const availableTanks = tanks.filter((tank) => tank.is_active && tank.can_receive)
+  const availableTanks = tanks.filter((tank) => tank.is_active)
   const selectedSource = sources.find((item) => String(item.id) === form[sourceField])
   const selectedTank = tanks.find((tank) => String(tank.id) === String(form.destination_tank_id))
   const volume = Number(form.volume_liters)
@@ -617,7 +619,7 @@ export function WorkshopTankLoadingPage({ config, onLogout, token, user }) {
   const hasPositiveVolume = Number.isFinite(volume) && volume > 0
   const exceedsSource = !config.receiver && hasPositiveVolume && volume > Number(selectedSource?.capacity_liters)
   const exceedsDestination = hasPositiveVolume && destinationFreeVolume !== null && volume > destinationFreeVolume
-  const canSubmit = Boolean(canCreate && selectedSource && selectedTank?.can_receive && hasPositiveVolume && !exceedsSource && !exceedsDestination && !isSubmitting)
+  const canSubmit = Boolean(canCreate && selectedSource && selectedTank?.is_active && hasPositiveVolume && !isSubmitting)
 
   async function handleSubmit(event) {
     event.preventDefault()
@@ -819,12 +821,19 @@ export function ProcessingJournalPage({ onLogout, token, user }) {
             <input placeholder={t('Пользователь')} value={filters.user} onChange={(event) => setFilters({ ...filters, user: event.target.value })} />
             <input placeholder={t('Номер движения')} value={filters.number} onChange={(event) => setFilters({ ...filters, number: event.target.value })} />
             <input min="0.001" placeholder={t('Объём')} step="0.001" type="number" value={filters.volume} onChange={(event) => setFilters({ ...filters, volume: event.target.value })} />
+            <label><input type="checkbox" checked={filters.balance_warnings === '1'} onChange={(event) => setFilters({ ...filters, balance_warnings: event.target.checked ? '1' : '' })} /> {t('Только движения с отклонениями')}</label>
             <div className="form-actions">
               <button type="submit">{t('Применить')}</button>
               <button className="secondary-button" type="button" onClick={() => { setFilters(emptyJournalFilters); fetchJournal({}, 1) }}>{t('Сбросить')}</button>
             </div>
           </form>
 
+          {journal.warning_summary?.length > 0 && <div className="entity-list">
+            <h3>{t('Движения с отклонениями по сотрудникам')}</h3>
+            {journal.warning_summary.map((item) => <div className="entity-row" key={item.user}>
+              <strong>{item.user || t('Система')}</strong><span>{item.count}</span>
+            </div>)}
+          </div>}
           <div className="entity-list">
             {journal.items.map((item) => (
               <div className="entity-row journal-row" key={`${item.entry_type}-${item.id}`}>
@@ -835,6 +844,7 @@ export function ProcessingJournalPage({ onLogout, token, user }) {
                       <span>{t(item.movement_type_label)} · {formatVolume(item.volume_liters)}</span>
                       <span>{t(item.source) || '—'} → {t(item.destination) || '—'}</span>
                       <span>{formatDateTime(item.moved_at)} · {item.created_by || t('Система')}</span>
+                      {item.balance_warnings?.length > 0 && <span className="access-error">{formatBalanceWarnings(item.balance_warnings)}</span>}
                     </>
                   ) : (
                     <>

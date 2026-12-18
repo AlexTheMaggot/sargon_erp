@@ -202,11 +202,13 @@ class FlowFilterMigrationTests(TransactionTestCase):
         filter_equipment.current_volume_liters = 0
         filter_equipment.oil_product = ''
         filter_equipment.save(update_fields=['current_volume_liters', 'oil_product'])
-        MigrationExecutor(connection).migrate([FLOW_FILTER_MIGRATION])
-        updated = ProductionContainer.objects.get(pk=filter_equipment.pk)
+        executor = MigrationExecutor(connection)
+        executor.migrate([FLOW_FILTER_MIGRATION])
+        migrated = executor.loader.project_state([FLOW_FILTER_MIGRATION]).apps
+        updated = migrated.get_model('api', 'ProductionContainer').objects.get(pk=filter_equipment.pk)
         self.assertIsNone(updated.capacity_liters)
         self.assertEqual(updated.number, 98)
-        self.assertEqual(MaterialMovement.objects.get(pk=historical.pk).destination_snapshot, 'Финишный фильтр №98')
+        self.assertEqual(migrated.get_model('api', 'MaterialMovement').objects.get(pk=historical.pk).destination_snapshot, 'Финишный фильтр №98')
 
 
 class SandMixerBentoniteMigrationTests(TransactionTestCase):

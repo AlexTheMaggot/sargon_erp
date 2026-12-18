@@ -1,4 +1,7 @@
 export const systemMessages = {
+  insufficient_source: ['В источнике недостаточно продукта.', 'Manbada mahsulot yetarli emas.'],
+  destination_overflow: ['Объём превышает свободную вместимость получателя.', 'Hajm qabul qiluvchining bo‘sh sig‘imidan oshadi.'],
+  reactor_capacity: ['Объём движения превышает вместимость реактора.', 'Harakat hajmi reaktor sig‘imidan oshadi.'],
   receipt_created: ['Приём создан', 'Qabul yaratildi'],
   receipt_completed: ['Приём завершён', 'Qabul yakunlandi'],
   receipt_deleted: ['Приём удалён', 'Qabul o‘chirildi'],
@@ -90,6 +93,7 @@ export const auditFields = {
   source_volume_after: ['Остаток источника после, л', 'Manbaning keyingi qoldig‘i, l'],
   destination_volume_before: ['Остаток получателя до, л', 'Qabul qiluvchining oldingi qoldig‘i, l'],
   destination_volume_after: ['Остаток получателя после, л', 'Qabul qiluvchining keyingi qoldig‘i, l'],
+  balance_warnings: ['Отклонения движения', 'Harakat tafovutlari'],
   reason: ['Причина', 'Sabab'],
   is_compensated: ['Компенсировано', 'Teskari harakat yaratilgan'],
   compensates_id: ['Компенсирует движение', 'Asl harakat'],

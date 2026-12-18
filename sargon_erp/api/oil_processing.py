@@ -5,6 +5,7 @@ from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 
 from .models import MaterialMovement, ProductionContainer, WarehouseDocument, WarehouseDocumentLine
+from .processing_balances import balance_error, balance_warnings
 
 
 LEGACY_MIXER_SNAPSHOT_PREFIX = 'Финишный миксер №'
@@ -74,23 +75,31 @@ def container_oil_product(container):
     return container.oil_product
 
 
-def oil_transfer_error(source, destination, volume, product, *, destination_credit=None):
-    if not product or container_oil_product(source) != product:
+def oil_transfer_error(source, destination, volume, product, *, destination_credit=None, allow_discrepancies=False):
+    source_product = container_oil_product(source)
+    if not product or (source_product != product and not (allow_discrepancies and not source_product)):
         return 'Продукт источника не соответствует движению.'
-    if source.current_volume_liters < volume:
+    if not allow_discrepancies and source.current_volume_liters < volume:
         return 'В источнике недостаточно продукта.'
-    return oil_destination_error(destination, volume if destination_credit is None else destination_credit, product)
+    if source.kind in ProductionContainer.SHARED_OIL_KINDS and not source_product and shared_line_conflict(product):
+        return 'Общая линия занята другим продуктом. Сначала полностью освободите линию.'
+    return oil_destination_error(destination, volume if destination_credit is None else destination_credit, product,
+                                 allow_discrepancies=allow_discrepancies)
 
 
-def oil_destination_error(destination, credit, product):
-    if destination.current_volume_liters + credit > destination.capacity_liters:
+def shared_line_conflict(product):
+    return ProductionContainer.objects.filter(kind__in=ProductionContainer.SHARED_OIL_KINDS).exclude(
+        current_volume_liters=0,
+    ).exclude(oil_product=product).exists()
+
+
+def oil_destination_error(destination, credit, product, *, allow_discrepancies=False):
+    if not allow_discrepancies and destination.current_volume_liters + credit > destination.capacity_liters:
         return 'Объём превышает свободную вместимость получателя.'
     destination_product = container_oil_product(destination)
     if destination_product and destination_product != product:
         return 'Нельзя смешивать солярку и веретенку.'
-    if destination.kind in ProductionContainer.SHARED_OIL_KINDS and ProductionContainer.objects.filter(
-        kind__in=ProductionContainer.SHARED_OIL_KINDS, current_volume_liters__gt=0,
-    ).exclude(oil_product=product).exists():
+    if destination.kind in ProductionContainer.SHARED_OIL_KINDS and shared_line_conflict(product):
         return 'Общая линия занята другим продуктом. Сначала полностью освободите линию.'
     return None
 
@@ -119,11 +128,11 @@ def oil_containers_view(request, container_path):
     return _production_containers_view(request, kind)
 
 
-def _idempotent_response(existing, user, config, source_id, destination_id, volume):
+def _idempotent_response(existing, user, config, source_id, destination_id, volume, requested_product):
     from .views import _serialize_movement
     if (existing.created_by_id != user.pk or existing.movement_type != config['movement_type']
             or existing.source_container_id != source_id or existing.destination_container_id != destination_id
-            or existing.volume_liters != volume):
+            or existing.volume_liters != volume or (requested_product and existing.oil_product != requested_product)):
         return JsonResponse({'detail': 'Ключ повторного запроса уже использован для другой операции.'}, status=409)
     return JsonResponse(_serialize_movement(existing))
 
@@ -158,8 +167,8 @@ def oil_movements_view(request, step):
             'total': total, 'page': page, 'page_count': page_count,
             'filter_name': filter_equipment.display_name if filter_equipment else '',
             'line_product': ProductionContainer.objects.filter(
-                kind__in=ProductionContainer.SHARED_OIL_KINDS, current_volume_liters__gt=0,
-            ).values_list('oil_product', flat=True).first() or '',
+                kind__in=ProductionContainer.SHARED_OIL_KINDS,
+            ).exclude(current_volume_liters=0).values_list('oil_product', flat=True).first() or '',
         })
     if request.method != 'POST':
         return _method_not_allowed()
@@ -167,6 +176,9 @@ def oil_movements_view(request, step):
     if not isinstance(body, dict):
         return _invalid_json_body()
     from_expander = config.get('from_expander', False)
+    requested_product = body.get('oil_product', '')
+    if requested_product not in ('', 'diesel', 'spindle') or (from_expander and requested_product not in ('', 'diesel')):
+        return JsonResponse({'detail': 'Продукт источника не соответствует движению.'}, status=400)
     if from_expander and body.get('source_id') not in (None, ''):
         return JsonResponse({'detail': 'При сливе из расширителя не нужно выбирать песочный миксер.'}, status=400)
     try:
@@ -195,7 +207,7 @@ def oil_movements_view(request, step):
         lock_oil_line()
         existing = MaterialMovement.objects.filter(idempotency_key=key).select_related('created_by').first()
         if existing:
-            return _idempotent_response(existing, user, config, source_id, destination_id, volume)
+            return _idempotent_response(existing, user, config, source_id, destination_id, volume, requested_product)
         container_ids = [destination_id] if from_expander else [source_id, destination_id]
         containers = {container.pk: container for container in ProductionContainer.objects.select_for_update().filter(
             pk__in=container_ids,
@@ -207,14 +219,23 @@ def oil_movements_view(request, step):
             return JsonResponse({'detail': 'Выберите активного получателя соответствующего этапа.'}, status=400)
         if from_expander:
             product = 'diesel'
-            error = oil_destination_error(destination, volume, product)
+            error = oil_destination_error(destination, volume, product, allow_discrepancies=True)
             source_after = None
         else:
-            product = container_oil_product(source)
-            error = oil_transfer_error(source, destination, volume, product)
+            known_product = container_oil_product(source)
+            if known_product and requested_product and known_product != requested_product:
+                return JsonResponse({'detail': 'Продукт источника не соответствует движению.'}, status=400)
+            product = known_product or requested_product
+            if not product:
+                return JsonResponse({'detail': 'Выберите продукт исходного миксера.', 'product_required': True}, status=400)
+            error = oil_transfer_error(source, destination, volume, product, allow_discrepancies=True)
             source_after = Decimal('0.000') if config.get('via_filter') else source.current_volume_liters - volume
         if error:
             return JsonResponse({'detail': error}, status=400)
+        warnings = balance_warnings(source, destination, volume)
+        error = balance_error(body, warnings, source_after, destination.current_volume_liters + volume)
+        if error:
+            return error
         filter_equipment = active_finishing_filter() if config.get('via_filter') else None
         if config.get('via_filter') and filter_equipment is None:
             return JsonResponse({'detail': 'Настройте активный финишный фильтр.'}, status=400)
@@ -231,17 +252,19 @@ def oil_movements_view(request, step):
                     source_volume_before=source.current_volume_liters if source else None, source_volume_after=source_after,
                     destination_volume_before=destination.current_volume_liters, destination_volume_after=destination.current_volume_liters + volume,
                     system_description=config['title'],
+                    balance_warnings=warnings,
                 )
         except IntegrityError:
             existing = MaterialMovement.objects.filter(idempotency_key=key).select_related('created_by').first()
             if existing:
-                return _idempotent_response(existing, user, config, source_id, destination_id, volume)
+                return _idempotent_response(existing, user, config, source_id, destination_id, volume, requested_product)
             raise
         if source:
-            save_oil_balance(source, movement.source_volume_after)
+            save_oil_balance(source, movement.source_volume_after, product)
         save_oil_balance(destination, movement.destination_volume_after, product)
         _audit_operation('movement_created', 'material_movement', movement.pk, user, {
             'movement_number': movement.movement_number, 'volume_liters': str(volume), 'product_name': product_name,
+            'balance_warnings': warnings,
         })
         return JsonResponse(_serialize_movement(movement), status=201)
 

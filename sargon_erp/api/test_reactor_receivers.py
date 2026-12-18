@@ -74,6 +74,21 @@ class ReactorFixture:
 
 
 class ReactorReceiverTests(ReactorFixture, TestCase):
+    def test_confirmed_receiver_overflow_does_not_bypass_receiver_lifecycle(self):
+        loading = self.load()
+        self.assertEqual(self.receiver(2, loading).status_code, 409)
+        opened = self.receiver(1, loading).json()['id']
+        self.assertEqual(self.drain(1, opened, volume_liters='250', confirm_balance_warnings=True).status_code, 409)
+        self.assertEqual(self.receiver(1, loading, run_id=opened).status_code, 200)
+        self.assertEqual(self.drain(1, opened, destination_tank_id=self.spindle.pk,
+                                    confirm_balance_warnings=True).status_code, 400)
+        result = self.drain(1, opened, volume_liters='250', confirm_balance_warnings=True)
+        self.assertEqual(result.status_code, 201, result.content)
+        self.assertEqual(result.json()['balance_warnings'], ['destination_overflow'])
+        self.assertEqual(self.drain(1, opened, confirm_balance_warnings=True).status_code, 409)
+        self.diesel.refresh_from_db()
+        self.assertEqual(self.diesel.current_volume_liters, 250)
+
     def test_strict_sequence_repeats_spindle_and_each_receiver_needs_full_drain(self):
         self.assertIsNone(self.state()['next_receiver'])
         self.assertEqual(len(self.state()['receivers']), 4)

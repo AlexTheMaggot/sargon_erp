@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { apiRequest } from '../api/client'
+import { submitProcessingMovement } from '../api/processingBalances'
 import { oilContainerApiPath, oilContainerConfig } from '../constants/oilFinishing'
 
 const containerPaths = {
@@ -144,24 +145,15 @@ export function useProcessingCrud(token, { containerKinds = allContainerKinds, l
   }
 
   function createTankToBoilerMovement(form) {
-    return runOperation(() => apiRequest('/api/processing/movements/tank-to-boiler/', token, {
-      method: 'POST',
-      body: JSON.stringify(form),
-    }))
+    return runOperation(() => submitProcessingMovement('/api/processing/movements/tank-to-boiler/', token, form))
   }
 
   function createWorkshopLoading(form) {
-    return runOperation(() => apiRequest('/api/processing/movements/boiler-to-workshop/', token, {
-      method: 'POST',
-      body: JSON.stringify(form),
-    }))
+    return runOperation(() => submitProcessingMovement('/api/processing/movements/boiler-to-workshop/', token, form))
   }
 
   function createWorkshopTankLoading(endpoint, form) {
-    return runOperation(() => apiRequest(`/api/processing/movements/${endpoint}/`, token, {
-      method: 'POST',
-      body: JSON.stringify(form),
-    }))
+    return runOperation(() => submitProcessingMovement(`/api/processing/movements/${endpoint}/`, token, form))
   }
 
   function compensateMovement(movementId, reason) {

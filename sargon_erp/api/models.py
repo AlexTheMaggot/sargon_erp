@@ -313,7 +313,12 @@ class ProductionContainer(models.Model):
                 fields=['kind'], condition=models.Q(kind='finishing_filter', is_active=True),
                 name='one_active_finishing_filter',
             ),
-            models.CheckConstraint(condition=models.Q(current_volume_liters__gte=0), name='production_container_volume_nonnegative'),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=['receiving_tank', 'preheating_boiler', 'raw_diesel_tank', 'raw_spindle_tank',
+                                            'nigrol_tank', 'chemical_mixer', 'finishing_mixer', 'finished_diesel_tank',
+                                            'finished_spindle_tank']) | models.Q(current_volume_liters__gte=0),
+                name='production_container_volume_nonnegative',
+            ),
             models.CheckConstraint(
                 condition=~models.Q(kind__in=['concentrate_reactor', 'oil_blender']) | models.Q(current_volume_liters=0),
                 name='oil_process_vessel_no_inferred_volume',
@@ -324,14 +329,17 @@ class ProductionContainer(models.Model):
             ),
             models.CheckConstraint(
                 condition=(
-                    models.Q(kind__in=['chemical_mixer', 'finishing_mixer'], current_volume_liters__gt=0, oil_product__in=['diesel', 'spindle'])
+                    (models.Q(kind__in=['chemical_mixer', 'finishing_mixer'], oil_product__in=['diesel', 'spindle'])
+                     & ~models.Q(current_volume_liters=0))
                     | models.Q(kind__in=['chemical_mixer', 'finishing_mixer'], current_volume_liters=0, oil_product='')
                     | (~models.Q(kind__in=['chemical_mixer', 'finishing_mixer']) & models.Q(oil_product=''))
                 ),
                 name='production_container_oil_product_valid',
             ),
             models.CheckConstraint(
-                condition=models.Q(current_volume_liters__lte=models.F('capacity_liters')),
+                condition=models.Q(kind__in=['receiving_tank', 'preheating_boiler', 'raw_diesel_tank', 'raw_spindle_tank',
+                                            'nigrol_tank', 'chemical_mixer', 'finishing_mixer', 'finished_diesel_tank',
+                                            'finished_spindle_tank']) | models.Q(current_volume_liters__lte=models.F('capacity_liters')),
                 name='production_container_volume_within_capacity',
             ),
         ]
@@ -379,7 +387,7 @@ class ContainerMeasurement(models.Model):
         constraints = [
             models.UniqueConstraint(fields=['revision', 'container'], name='unique_container_measurement_in_revision'),
             models.CheckConstraint(
-                condition=models.Q(expected_liters__gte=0, previous_liters__gte=0, actual_liters__gte=0),
+                condition=models.Q(actual_liters__gte=0),
                 name='container_measurement_volumes_nonnegative',
             ),
         ]
@@ -529,6 +537,7 @@ class MaterialMovement(models.Model):
     source_volume_after = models.DecimalField(max_digits=14, decimal_places=3, null=True, blank=True)
     destination_volume_before = models.DecimalField(max_digits=14, decimal_places=3, null=True, blank=True)
     destination_volume_after = models.DecimalField(max_digits=14, decimal_places=3, null=True, blank=True)
+    balance_warnings = models.JSONField(default=list, blank=True)
     reason = models.TextField(blank=True)
     system_description = models.TextField(blank=True)
 

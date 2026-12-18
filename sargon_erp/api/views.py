@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 from decimal import Decimal
 from decimal import InvalidOperation
 from decimal import ROUND_HALF_UP
@@ -12,6 +13,7 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError
 from django.db import transaction
 from django.db.models import Max
+from django.db.models import F
 from django.db.models import Q
 from django.db.models import Sum
 from django.db.models import Value
@@ -62,6 +64,7 @@ from .models import OilGrade, OilManufacturingBatch
 from .oil_processing import OIL_FINISHING_STEPS, OIL_CONTAINER_PATHS
 from .oil_processing import LEGACY_MIXER_SNAPSHOT_PREFIX, SAND_MIXER_SNAPSHOT_PREFIX, container_snapshot_label
 from .oil_processing import active_finishing_filter, container_oil_product, lock_oil_line, oil_incoming_movement_types, oil_transfer_error, save_oil_balance
+from .processing_balances import balance_error, balance_warnings
 from .reactor_processing import MODULE_CODE as MODULE_REACTOR_RECEIVERS
 from .reactor_processing import RECEIVER_NUMBERS, last_reactor_measurement, reactor_has_pending_receivers, reactor_outlet_view, reactors_overview
 
@@ -685,6 +688,8 @@ def _serialize_container(container, user, raw_material_options=False):
 
     base['current_volume_liters'] = str(container.current_volume_liters)
     base['can_receive'] = container.is_active and free_volume > 0
+    if container.kind == ProductionContainer.KIND_PREHEATING_BOILER and _has_permission(user, MODULE_BOILER_LOADING, PERMISSION_VIEW):
+        base['free_volume_liters'] = str(free_volume)
     base['oil_grade_id'] = container.oil_grade_id
     base['grade_name'] = container.oil_grade.name if container.oil_grade_id else ''
     if container.kind in ProductionContainer.OIL_BATCH_KINDS:
@@ -786,6 +791,7 @@ def _serialize_movement(movement):
         'source_volume_after': str(movement.source_volume_after) if movement.source_volume_after is not None else '',
         'destination_volume_before': str(movement.destination_volume_before) if movement.destination_volume_before is not None else '',
         'destination_volume_after': str(movement.destination_volume_after) if movement.destination_volume_after is not None else '',
+        'balance_warnings': movement.balance_warnings,
         'reason': movement.reason,
         'is_compensated': movement.is_compensated,
         'compensates_id': movement.compensates_id,
@@ -834,6 +840,7 @@ def _overview_container_totals(kind):
         'capacity_liters': str(capacity),
         'free_volume_liters': str(capacity - current_volume),
         'fill_percentage': str(fill_percentage),
+        'has_balance_discrepancy': queryset.filter(Q(current_volume_liters__lt=0) | Q(current_volume_liters__gt=F('capacity_liters'))).exists(),
     }
 
 
@@ -2465,7 +2472,7 @@ def production_container_detail_view(request, container_id):
             return JsonResponse({'detail': 'Можно настроить только один активный финишный фильтр.'}, status=409)
         if capacity is not None and capacity < container.current_volume_liters:
             return JsonResponse({'detail': 'Вместимость не может быть меньше текущего объёма.'}, status=400)
-        if not is_active and container.current_volume_liters > 0:
+        if not is_active and container.current_volume_liters != 0:
             return JsonResponse({'detail': 'Filled container cannot be deactivated.'}, status=400)
         if not is_active and container.kind == ProductionContainer.KIND_PROCESSING_WORKSHOP and reactor_has_pending_receivers(container.pk):
             return JsonResponse({'detail': 'Перед отключением реактора закройте и слейте его ресиверы.'}, status=400)
@@ -2513,7 +2520,7 @@ def production_container_detail_view(request, container_id):
     if request.method == 'DELETE':
         if container.oil_batches.filter(status=OilManufacturingBatch.STATUS_OPEN).exists():
             return JsonResponse({'detail': 'Оборудование занято открытой партией.'}, status=400)
-        if container.current_volume_liters > 0:
+        if container.current_volume_liters != 0:
             return JsonResponse({'detail': 'Non-empty container cannot be deleted.'}, status=400)
         if _container_has_movements(container):
             return JsonResponse({'detail': 'Container with movement history can only be deactivated.'}, status=400)
@@ -2576,31 +2583,14 @@ def tank_to_boiler_movements_view(request):
             return JsonResponse({'detail': 'Active receiving tank does not exist.'}, status=400)
         if destination is None or destination.kind != ProductionContainer.KIND_PREHEATING_BOILER or not destination.is_active:
             return JsonResponse({'detail': 'Active preheating boiler does not exist.'}, status=400)
-        if source.current_volume_liters < volume:
-            _audit_operation(
-                'movement_rejected',
-                'material_movement',
-                '',
-                user,
-                {'reason': 'insufficient_source_volume', 'source_id': source_id, 'volume_liters': str(volume)},
-                OperationAuditLog.RESULT_REJECTED,
-            )
-            return JsonResponse({'detail': 'Insufficient receiving tank volume.'}, status=400)
-        if destination.current_volume_liters + volume > destination.capacity_liters:
-            _audit_operation(
-                'movement_rejected',
-                'material_movement',
-                '',
-                user,
-                {'reason': 'destination_overflow', 'destination_id': destination_id, 'volume_liters': str(volume)},
-                OperationAuditLog.RESULT_REJECTED,
-            )
-            return JsonResponse({'detail': 'Boiler capacity would be exceeded.'}, status=400)
-
         source_before = source.current_volume_liters
         destination_before = destination.current_volume_liters
         source_after = source_before - volume
         destination_after = destination_before + volume
+        warnings = balance_warnings(source, destination, volume)
+        error = balance_error(body, warnings, source_after, destination_after)
+        if error:
+            return error
         try:
             with transaction.atomic():
                 movement = MaterialMovement.objects.create(
@@ -2618,6 +2608,7 @@ def tank_to_boiler_movements_view(request):
                     destination_volume_before=destination_before,
                     destination_volume_after=destination_after,
                     system_description='Ручная загрузка котла из приёмного бака.',
+                    balance_warnings=warnings,
                 )
         except IntegrityError:
             existing = MaterialMovement.objects.filter(idempotency_key=idempotency_key).first()
@@ -2634,7 +2625,7 @@ def tank_to_boiler_movements_view(request):
             'material_movement',
             movement.pk,
             user,
-            {'movement_number': movement.movement_number, 'volume_liters': str(volume)},
+            {'movement_number': movement.movement_number, 'volume_liters': str(volume), 'balance_warnings': warnings},
         )
         return JsonResponse(_serialize_movement(movement), status=201)
 
@@ -2700,29 +2691,12 @@ def boiler_to_workshop_movements_view(request):
             return JsonResponse({'detail': 'Active preheating boiler does not exist.'}, status=400)
         if destination is None or destination.kind != ProductionContainer.KIND_PROCESSING_WORKSHOP or not destination.is_active:
             return JsonResponse({'detail': 'Active processing workshop does not exist.'}, status=400)
-        if source.current_volume_liters < volume:
-            _audit_operation(
-                'movement_rejected',
-                'material_movement',
-                '',
-                user,
-                {'reason': 'insufficient_boiler_volume', 'source_id': source_id, 'volume_liters': str(volume)},
-                OperationAuditLog.RESULT_REJECTED,
-            )
-            return JsonResponse({'detail': 'Insufficient preheating boiler volume.'}, status=400)
-        if volume > destination.capacity_liters:
-            _audit_operation(
-                'movement_rejected',
-                'material_movement',
-                '',
-                user,
-                {'reason': 'processing_workshop_overflow', 'destination_id': destination_id, 'volume_liters': str(volume)},
-                OperationAuditLog.RESULT_REJECTED,
-            )
-            return JsonResponse({'detail': 'Объём движения превышает вместимость реактора.'}, status=400)
-
         source_before = source.current_volume_liters
         source_after = source_before - volume
+        warnings = balance_warnings(source, destination, volume, destination_known=False)
+        error = balance_error(body, warnings, source_after)
+        if error:
+            return error
         try:
             with transaction.atomic():
                 movement = MaterialMovement.objects.create(
@@ -2739,6 +2713,7 @@ def boiler_to_workshop_movements_view(request):
                     source_volume_before=source_before,
                     source_volume_after=source_after,
                     system_description='Загрузка реактора переработки из котла первичного прогрева.',
+                    balance_warnings=warnings,
                 )
         except IntegrityError:
             existing = MaterialMovement.objects.filter(idempotency_key=idempotency_key).first()
@@ -2754,7 +2729,7 @@ def boiler_to_workshop_movements_view(request):
             'material_movement',
             movement.pk,
             user,
-            {'movement_number': movement.movement_number, 'volume_liters': str(volume)},
+            {'movement_number': movement.movement_number, 'volume_liters': str(volume), 'balance_warnings': warnings},
         )
         return JsonResponse(_serialize_movement(movement), status=201)
 
@@ -2828,6 +2803,10 @@ def processing_journal_view(request):
     movement_number = request.GET.get('number')
     volume = _volume_value(request.GET.get('volume')) if request.GET.get('volume') else None
     query = request.GET.get('query', '').strip()
+    warning_report = request.GET.get('balance_warnings') == '1'
+    if warning_report:
+        movements = movements.exclude(balance_warnings=[])
+        audits = audits.none()
 
     if source or destination or query:
         old_prefix = Value(LEGACY_MIXER_SNAPSHOT_PREFIX)
@@ -2891,12 +2870,15 @@ def processing_journal_view(request):
     if page > page_count:
         page = page_count
     start = (page - 1) * page_size
+    warning_summary = [{'user': username, 'count': count}
+                       for username, count in Counter(item['created_by'] for item in items).most_common()] if warning_report else []
     return JsonResponse({
         'items': items[start:start + page_size],
         'total': total,
         'page': page,
         'page_size': page_size,
         'page_count': page_count,
+        'warning_summary': warning_summary,
     })
 
 

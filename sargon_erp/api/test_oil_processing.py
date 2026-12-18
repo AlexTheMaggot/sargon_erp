@@ -26,8 +26,9 @@ class OilProcessingFixture:
                 current_volume_liters=500 if kind.startswith('raw_') else 0,
             )
 
-    def post(self, step, source, destination, volume='100', key=None, token=None):
+    def post(self, step, source, destination, volume='100', key=None, token=None, **options):
         data = {'destination_id': self.containers[destination].pk, 'volume_liters': volume, 'idempotency_key': key or str(uuid4())}
+        data.update(options)
         if source is not None:
             data['source_id'] = self.containers[source].pk
         return Client().post(
@@ -60,6 +61,64 @@ class OilProcessingFixture:
 
 
 class OilProcessingTests(OilProcessingFixture, TestCase):
+    def test_missing_chemical_loading_can_be_recorded_without_mixing(self):
+        step = 'finishing-mixer-loading'
+        key = 'missing-chemical-loading'
+        missing = self.post(step, 'chemical_mixer', 'finishing_mixer', key=key, confirm_balance_warnings=True)
+        self.assertEqual(missing.status_code, 400)
+        self.assertTrue(missing.json()['product_required'])
+        warning = self.post(step, 'chemical_mixer', 'finishing_mixer', key=key, oil_product='diesel')
+        self.assertEqual(warning.status_code, 400)
+        self.assertEqual(warning.json()['balance_warnings'], ['insufficient_source'])
+        self.assertFalse(MaterialMovement.objects.exists())
+        result = self.post(step, 'chemical_mixer', 'finishing_mixer', key=key, oil_product='diesel', confirm_balance_warnings=True)
+        self.assertEqual(result.status_code, 201, result.content)
+        self.assertEqual(result.json()['balance_warnings'], ['insufficient_source'])
+        chemical = self.containers['chemical_mixer']
+        sand = self.containers['finishing_mixer']
+        chemical.refresh_from_db()
+        sand.refresh_from_db()
+        self.assertEqual((chemical.current_volume_liters, chemical.oil_product), (-100, 'diesel'))
+        self.assertEqual((sand.current_volume_liters, sand.oil_product), (100, 'diesel'))
+        replay = self.post(step, 'chemical_mixer', 'finishing_mixer', key=key, oil_product='diesel', confirm_balance_warnings=True)
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay.json(), result.json())
+        self.assertEqual(self.post(step, 'chemical_mixer', 'finishing_mixer', key=key, oil_product='spindle',
+                                   confirm_balance_warnings=True).status_code, 409)
+        self.assertEqual(self.post(step, 'chemical_mixer', 'finishing_mixer', oil_product='spindle',
+                                   confirm_balance_warnings=True).status_code, 400)
+        self.assertEqual(self.post('chemical-mixer-loading', 'raw_spindle_tank', 'chemical_mixer',
+                                   confirm_balance_warnings=True).status_code, 400)
+        headers = {'HTTP_AUTHORIZATION': f'Bearer {self.token}'}
+        journal = self.client.get('/api/processing/journal/', {'balance_warnings': '1'}, **headers).json()
+        self.assertEqual(journal['items'], [result.json()])
+        self.assertEqual(journal['warning_summary'], [{'user': self.admin.username, 'count': 1}])
+        overview = self.client.get('/api/dashboard/overview/', **headers).json()['oil_finishing']
+        self.assertTrue(overview['chemical_mixer']['has_balance_discrepancy'])
+        self.assertEqual(self.post('finished-product-loading', 'finishing_mixer', 'finished_diesel_tank').status_code, 201)
+        self.assertEqual(self.post('chemical-mixer-loading', 'raw_spindle_tank', 'chemical_mixer',
+                                   confirm_balance_warnings=True).status_code, 400)
+        self.assertEqual(self.post('chemical-mixer-loading', 'raw_diesel_tank', 'chemical_mixer').status_code, 201)
+        chemical.refresh_from_db()
+        self.assertEqual((chemical.current_volume_liters, chemical.oil_product), (0, ''))
+        self.chain('spindle')
+
+    def test_missing_sand_loading_and_overcapacity_have_explicit_confirmation(self):
+        tank = self.containers['finished_spindle_tank']
+        tank.capacity_liters = 40
+        tank.save(update_fields=['capacity_liters'])
+        step = 'finished-product-loading'
+        self.assertEqual(self.post(step, 'finishing_mixer', 'finished_spindle_tank', oil_product='diesel',
+                                   confirm_balance_warnings=True).status_code, 400)
+        result = self.post(step, 'finishing_mixer', 'finished_spindle_tank', oil_product='spindle', confirm_balance_warnings=True)
+        self.assertEqual(result.status_code, 201, result.content)
+        self.assertEqual(result.json()['balance_warnings'], ['insufficient_source', 'destination_overflow'])
+        sand = self.containers['finishing_mixer']
+        sand.refresh_from_db()
+        tank.refresh_from_db()
+        self.assertEqual((sand.current_volume_liters, sand.oil_product), (0, ''))
+        self.assertEqual(tank.current_volume_liters, 100)
+
     def test_removed_endpoints_and_modules_are_unavailable(self):
         headers = {'HTTP_AUTHORIZATION': f'Bearer {self.token}'}
         for path in (

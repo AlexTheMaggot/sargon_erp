@@ -382,11 +382,12 @@ function buildOverviewContainerNode(baseNode, container, defaultName) {
   }
 
   const hasVolume = Number(container.current_volume_liters) > 0
+  const discrepancy = Number(container.current_volume_liters) < 0 || Number(container.current_volume_liters) > Number(container.capacity_liters)
   return {
     ...baseNode,
     name: t(container.name),
-    status: hasVolume ? t('Загружен') : t('Ожидает загрузки'),
-    statusTone: hasVolume ? 'running' : 'ready',
+    status: discrepancy ? t('Расхождение остатков') : hasVolume ? t('Загружен') : t('Ожидает загрузки'),
+    statusTone: discrepancy ? 'defect' : hasVolume ? 'running' : 'ready',
     currentFlow: formatLiveVolume(container.current_volume_liters),
     throughput: formatLiveVolume(container.capacity_liters),
     capacityCaption: t('вместимость'),
@@ -439,8 +440,8 @@ function buildOverviewTankSummaryNode(baseNode, summary, singularName, pluralNam
   return {
     ...baseNode,
     name: activeCount === 1 ? singularName : pluralName,
-    status: activeCount === 0 ? t('Не настроен') : hasVolume ? t('Накапливается') : t('Ожидает загрузки'),
-    statusTone: hasVolume ? 'running' : 'ready',
+    status: summary?.has_balance_discrepancy ? t('Расхождение остатков') : activeCount === 0 ? t('Не настроен') : hasVolume ? t('Накапливается') : t('Ожидает загрузки'),
+    statusTone: summary?.has_balance_discrepancy ? 'defect' : hasVolume ? 'running' : 'ready',
     currentFlow: formatLiveVolume(summary?.current_volume_liters),
     throughput: formatLiveVolume(summary?.capacity_liters),
     capacityCaption: t('вместимость'),
@@ -830,8 +831,8 @@ export function OverviewPage({ onLogout, token, user }) {
       storageTank: {
         ...nodes.storageTank,
         name: tanks.active_count === 1 ? t('Приемный бак') : t('Приемные баки'),
-        status: Number(tanks.current_volume_liters) > 0 ? t('Накапливается') : t('Пусто'),
-        statusTone: Number(tanks.current_volume_liters) > 0 ? 'running' : 'ready',
+        status: tanks.has_balance_discrepancy ? t('Расхождение остатков') : Number(tanks.current_volume_liters) > 0 ? t('Накапливается') : t('Пусто'),
+        statusTone: tanks.has_balance_discrepancy ? 'defect' : Number(tanks.current_volume_liters) > 0 ? 'running' : 'ready',
         currentFlow: formatLiveVolume(tanks.current_volume_liters),
         throughput: formatLiveVolume(tanks.capacity_liters),
         capacityCaption: t('вместимость'),
@@ -848,8 +849,8 @@ export function OverviewPage({ onLogout, token, user }) {
       preheater: {
         ...nodes.preheater,
         name: boilers.active_count === 1 ? t('Котел первичного прогрева') : t('Котлы первичного прогрева'),
-        status: Number(boilers.current_volume_liters) > 0 ? t('Загружен') : t('Ожидает загрузки'),
-        statusTone: Number(boilers.current_volume_liters) > 0 ? 'running' : 'ready',
+        status: boilers.has_balance_discrepancy ? t('Расхождение остатков') : Number(boilers.current_volume_liters) > 0 ? t('Загружен') : t('Ожидает загрузки'),
+        statusTone: boilers.has_balance_discrepancy ? 'defect' : Number(boilers.current_volume_liters) > 0 ? 'running' : 'ready',
         currentFlow: formatLiveVolume(boilers.current_volume_liters),
         throughput: formatLiveVolume(boilers.capacity_liters),
         capacityCaption: t('вместимость'),

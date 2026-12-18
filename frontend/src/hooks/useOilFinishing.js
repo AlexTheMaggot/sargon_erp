@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiRequest } from '../api/client'
+import { submitProcessingMovement } from '../api/processingBalances'
 import { oilContainerApiPath, oilFinishingForms } from '../constants/oilFinishing'
 
 export function useOilFinishing(token, step) {
@@ -39,7 +40,7 @@ export function useOilFinishing(token, step) {
 
   async function submit(form) {
     try {
-      const result = await apiRequest(url, token, { method: 'POST', body: JSON.stringify(form) })
+      const result = await submitProcessingMovement(url, token, form)
       await reload()
       return result
     } catch (submitError) {

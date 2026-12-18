@@ -41,6 +41,13 @@ class BoilerWorkshopFixture:
 
 
 class BoilerWorkshopTests(BoilerWorkshopFixture, TestCase):
+    def test_confirmed_shortage_and_reactor_capacity_warning(self):
+        response = self.send(self.payload(volume_liters='201', confirm_balance_warnings=True))
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(response.json()['balance_warnings'], ['insufficient_source', 'reactor_capacity'])
+        self.boiler.refresh_from_db()
+        self.assertEqual(self.boiler.current_volume_liters, -1)
+
     def assert_unchanged(self):
         self.boiler.refresh_from_db()
         self.workshop.refresh_from_db()

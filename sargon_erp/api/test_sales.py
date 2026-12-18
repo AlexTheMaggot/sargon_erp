@@ -249,6 +249,11 @@ class SalesTests(TestCase):
 
 
 class SalesBuyersMigrationTests(TransactionTestCase):
+    def tearDown(self):
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
+        super().tearDown()
+
     def test_preserves_company_balance_contact_deal_and_shipment(self):
         before = [('api', '0071_supplier_settlements')]
         after = [('api', '0072_unify_sales_buyers')]

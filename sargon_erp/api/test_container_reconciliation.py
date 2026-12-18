@@ -47,6 +47,17 @@ class ReconciliationFixture:
 
 
 class ContainerReconciliationTests(ReconciliationFixture, TestCase):
+    def test_negative_accounting_balance_can_be_reconciled(self):
+        self.tank.current_volume_liters = -20
+        self.tank.save(update_fields=['current_volume_liters'])
+        result = self.post([self.row(self.tank, '5')])
+        self.assertEqual(result.status_code, 201, result.content)
+        self.assertEqual(result.json()['summary']['expected_liters'], '-20.000')
+        self.assertEqual(result.json()['summary']['difference_liters'], '25.000')
+        self.assertEqual(result.json()['summary']['deviation_percent'], '125.00')
+        self.tank.refresh_from_db()
+        self.assertEqual(self.tank.current_volume_liters, 5)
+
     def test_manager_can_save_and_see_history_without_dashboard_or_equipment_access(self):
         group = AccessGroup.objects.get(name='Заведующий складом')
         self.assertEqual(list(group.modules.values_list('code', flat=True)), ['container-reconciliation'])

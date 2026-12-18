@@ -364,6 +364,10 @@
   background: #c45454;
 }
 
+.process-node--defect .process-node-reading {
+  color: #c45454;
+}
+
 .process-node-icon--deviation,
 .process-detail-status--deviation {
   background: #fff4d9;
