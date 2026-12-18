@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SHENOLL ERP — разрешение MCP</title></head>
+<body>
+<main>
+  {% if error %}
+    <h1>Запрос авторизации отклонён</h1>
+  {% else %}
+    <h1>Разрешить доступ к SHENOLL ERP?</h1>
+    <p>Приложение: {{ application.name }}</p>
+    <p>Данные ERP могут передаваться в историю чата. Изменение данных через MCP запрещено.</p>
+    <ul>{% for description in scopes_descriptions %}<li>{{ description }}</li>{% endfor %}</ul>
+    <form method="post" action="/mcp/oauth/authorize">
+      {% csrf_token %}
+      {% for field in form.hidden_fields %}{{ field }}{% endfor %}
+      {{ form.errors }}
+      <button type="submit">Отказать</button>
+      <button type="submit" name="allow" value="true">Разрешить чтение</button>
+    </form>
+  {% endif %}
+</main>
+</body>
+</html>

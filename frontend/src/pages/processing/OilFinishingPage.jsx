@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { DashboardShell } from '../../components/Layout/DashboardShell'
 import { Modal } from '../../components/Modal/Modal'
+import { BalanceWarningModal } from '../../components/Modal/BalanceWarningModal'
 import { oilFinishingForms } from '../../constants/oilFinishing'
 import { emptyOilFinishingForm } from '../../constants/forms'
 import { useOilFinishing } from '../../hooks/useOilFinishing'
@@ -20,7 +21,7 @@ export function OilFinishingPage({ onLogout, step, token, user }) {
   const [chooseProduct, setChooseProduct] = useState(false)
   const pending = useRef(false)
   const requestKey = useRef(null)
-  const { sources, destinations, filterName, lineProduct, error, submit } = useOilFinishing(token, step)
+  const { sources, destinations, filterName, lineProduct, error, submit, balanceConfirmation } = useOilFinishing(token, step)
   const canCreate = user?.is_admin || user?.access?.[step]?.includes('create')
   const availableSources = sources.filter((item) => item.is_active)
   const source = availableSources.find((item) => String(item.id) === form.source_id)
@@ -139,5 +140,6 @@ export function OilFinishingPage({ onLogout, step, token, user }) {
         <button type="button" onClick={() => submitMovement('spindle')}>{t('Веретенка')}</button>
       </div>
     </Modal>}
+    <BalanceWarningModal confirmation={balanceConfirmation} />
   </DashboardShell>
 }

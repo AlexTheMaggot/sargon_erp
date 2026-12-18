@@ -14,6 +14,8 @@
 | Разобраться в статусах, остатках и запретах | [BUSINESS_RULES.md](BUSINESS_RULES.md) |
 | Назначить права или добавить защищённую страницу | [ACCESS_CONTROL.md](ACCESS_CONTROL.md) |
 | Проверить изменение без пропуска важных сценариев | [TESTING.md](TESTING.md) |
+| Настроить чтение по MCP: встроенный HTTP или `stdio` | [MCP_READONLY.md](MCP_READONLY.md) |
+| Настроить пользовательский OAuth для MCP и ChatGPT | [MCP_OAUTH.md](MCP_OAUTH.md) |
 | Понять, почему выбран именно такой подход | [DECISIONS.md](DECISIONS.md) |
 | Согласовать будущие процессы и вернуться к отложенным вопросам | [PROCESS_QUESTIONS.md](PROCESS_QUESTIONS.md) |
 | Подготовить вопросы для сотрудников завода | [FACTORY_QUESTIONS.md](FACTORY_QUESTIONS.md) |

@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { DashboardShell } from '../../components/Layout/DashboardShell'
 import { ListControls } from '../../components/ListControls/ListControls'
 import { DeleteConfirmModal, Modal } from '../../components/Modal/Modal'
+import { BalanceWarningModal } from '../../components/Modal/BalanceWarningModal'
 import { useListControls } from '../../hooks/useListControls'
 import { useProcessingCrud } from '../../hooks/useProcessingCrud'
 import { oilContainerConfig, oilFinishingForms } from '../../constants/oilFinishing'
@@ -269,7 +270,7 @@ export function NigrolTanksPage(props) {
 }
 
 export function BoilerLoadingPage({ onLogout, token, user }) {
-  const { boilers, createTankToBoilerMovement, error, receivingTanks } = useProcessingCrud(token, { containerKinds: ['receiving_tank', 'preheating_boiler'] })
+  const { boilers, createTankToBoilerMovement, error, receivingTanks, balanceConfirmation } = useProcessingCrud(token, { containerKinds: ['receiving_tank', 'preheating_boiler'] })
   const [form, setForm] = useState(() => ({
     source_tank_id: '',
     destination_boiler_id: '',
@@ -424,12 +425,13 @@ export function BoilerLoadingPage({ onLogout, token, user }) {
           )}
         </aside>
       </section>
+      <BalanceWarningModal confirmation={balanceConfirmation} />
     </DashboardShell>
   )
 }
 
 export function WorkshopLoadingPage({ onLogout, token, user }) {
-  const { boilers, processingWorkshops, createWorkshopLoading, error } = useProcessingCrud(token, { containerKinds: ['preheating_boiler', 'processing_workshop'] })
+  const { boilers, processingWorkshops, createWorkshopLoading, error, balanceConfirmation } = useProcessingCrud(token, { containerKinds: ['preheating_boiler', 'processing_workshop'] })
   const [form, setForm] = useState(() => ({
     source_boiler_id: '',
     destination_workshop_id: '',
@@ -582,12 +584,13 @@ export function WorkshopLoadingPage({ onLogout, token, user }) {
           )}
         </aside>
       </section>
+      <BalanceWarningModal confirmation={balanceConfirmation} />
     </DashboardShell>
   )
 }
 
 export function WorkshopTankLoadingPage({ config, onLogout, token, user }) {
-  const { createWorkshopTankLoading, error, oilContainers, processingWorkshops, receiverRuns } = useProcessingCrud(token, {
+  const { createWorkshopTankLoading, error, oilContainers, processingWorkshops, receiverRuns, balanceConfirmation } = useProcessingCrud(token, {
     containerKinds: config.receiver ? [config.kind] : ['processing_workshop', config.kind],
     receiverOutlet: config.receiver ? config.endpoint : undefined,
   })
@@ -749,6 +752,7 @@ export function WorkshopTankLoadingPage({ config, onLogout, token, user }) {
           )}
         </aside>
       </section>
+      <BalanceWarningModal confirmation={balanceConfirmation} />
     </DashboardShell>
   )
 }

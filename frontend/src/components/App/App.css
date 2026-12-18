@@ -132,6 +132,13 @@ h1 {
   margin-top: 28px;
 }
 
+.auth-version {
+  margin: 10px 0 0;
+  color: #486457;
+  font-size: 12px;
+  text-align: center;
+}
+
 .login-options-status {
   display: flex;
   align-items: center;

@@ -46,6 +46,7 @@ export function DashboardShell({ children, title, onLogout, user }) {
       .map((item) => [item.label, item.children.some((child) => child.path === location.pathname)]),
   ))
   const visibleNavItems = filterNavItems(navItems, user)
+  const userName = [user?.last_name, user?.first_name].map((name) => name?.trim()).filter(Boolean).join(' ') || user?.username || ''
   const workspaceMode = usesProductionWorkspace(user)
   const operationSection = productionSectionForPath(location.pathname)
   const isWorkspacePage = location.pathname === '/production' || productionSections.some((section) => location.pathname === `/production/${section.id}`)
@@ -81,7 +82,7 @@ export function DashboardShell({ children, title, onLogout, user }) {
         </button>
         <div className="app-nav-brand">
           <img src={shenollLogo} alt="Shenoll ERP" />
-          <span>{title}</span>
+          <span title={userName}>{userName}</span>
         </div>
         <LanguageSwitcher variant="flags" />
       </header>

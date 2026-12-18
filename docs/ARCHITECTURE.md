@@ -19,6 +19,11 @@ React + React Router
 - Channels/Daphne: ASGI и уведомления операций приёма/лаборатории.
 - React 19, JavaScript/JSX, React Router, Vite 8. Бренд — SHENOLL;
   технические имена `sargon_erp` и ключ `sargon_access_token` сохраняются.
+- Опциональный [MCP](MCP_READONLY.md) встраивается в тот же Django-сервер как выключенный по умолчанию
+  маршрут `/mcp` (Streamable HTTP). Запасной режим `stdio` использует тот же слой чтения разрешённых
+  представлений PostgreSQL. [OAuth 2.1](MCP_OAUTH.md) опционально встроен в Django через OAuth Toolkit:
+  протокольная авторизация пишет собственные таблицы и сессии, MCP читает бизнес-данные отдельной ролью.
+  Обычные API, JWT и маршруты WebSocket не меняются.
 
 ## Карта исходников
 

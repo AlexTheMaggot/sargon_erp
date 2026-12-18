@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { apiRequest } from '../api/client'
 import { submitProcessingMovement } from '../api/processingBalances'
+import { useBalanceConfirmation } from './useBalanceConfirmation'
 import { oilContainerApiPath, oilContainerConfig } from '../constants/oilFinishing'
 
 const containerPaths = {
@@ -17,6 +18,7 @@ const containerPaths = {
 const allContainerKinds = Object.keys(containerPaths)
 
 export function useProcessingCrud(token, { containerKinds = allContainerKinds, loadJournal = false, loadOilGrades = false, receiverOutlet } = {}) {
+  const { confirmWarnings, balanceConfirmation } = useBalanceConfirmation(receiverOutlet)
   const [receivingTanks, setReceivingTanks] = useState([])
   const [boilers, setBoilers] = useState([])
   const [chemicalMixers, setChemicalMixers] = useState([])
@@ -145,15 +147,15 @@ export function useProcessingCrud(token, { containerKinds = allContainerKinds, l
   }
 
   function createTankToBoilerMovement(form) {
-    return runOperation(() => submitProcessingMovement('/api/processing/movements/tank-to-boiler/', token, form))
+    return runOperation(() => submitProcessingMovement('/api/processing/movements/tank-to-boiler/', token, form, confirmWarnings))
   }
 
   function createWorkshopLoading(form) {
-    return runOperation(() => submitProcessingMovement('/api/processing/movements/boiler-to-workshop/', token, form))
+    return runOperation(() => submitProcessingMovement('/api/processing/movements/boiler-to-workshop/', token, form, confirmWarnings))
   }
 
   function createWorkshopTankLoading(endpoint, form) {
-    return runOperation(() => submitProcessingMovement(`/api/processing/movements/${endpoint}/`, token, form))
+    return runOperation(() => submitProcessingMovement(`/api/processing/movements/${endpoint}/`, token, form, confirmWarnings))
   }
 
   function compensateMovement(movementId, reason) {
@@ -164,6 +166,7 @@ export function useProcessingCrud(token, { containerKinds = allContainerKinds, l
   }
 
   return {
+    balanceConfirmation,
     boilers,
     chemicalMixers,
     compensateMovement,
