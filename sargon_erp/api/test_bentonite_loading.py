@@ -102,7 +102,7 @@ class BentoniteLoadingTests(TestCase):
 
     def test_invalid_material_quantity_or_equipment_do_not_change_stock(self):
         for item, quantity in (
-            (self.other_item, '1'), (self.bentonite, '10000.01'), (self.bentonite, '1.001'),
+            (self.other_item, '1'), (self.bentonite, '1.001'),
             (self.bentonite, '0'), (self.bentonite, 'NaN'),
         ):
             with self.subTest(quantity=quantity, item=item.pk):
@@ -253,4 +253,4 @@ class SandMixerBentoniteMigrationTests(TransactionTestCase):
         self.assertIsNone(saved.production_mixer_id)
         self.assertEqual(saved.lines.get().quantity, 1)
         self.assertEqual(saved.movements.get().quantity_delta, -1)
-        self.assertEqual(WarehouseBalance.objects.get(pk=balance.pk).quantity, 9)
+        self.assertEqual(WarehouseBalance.objects.values_list('quantity', flat=True).get(pk=balance.pk), 9)

@@ -19,6 +19,8 @@ export const systemMessages = {
   movement_rejected: ['Движение отклонено', 'Harakat rad etildi'],
   movement_compensated: ['Движение компенсировано', 'Teskari harakat yaratildi'],
   receiver_open: ['Открытие ресивера', 'Resiver ochilishi'],
+  reagent_loading: ['Загрузка реагента', 'Reagent yuklanishi'],
+  warehouse_document: ['Складской документ', 'Ombor hujjati'],
   receiver_close: ['Закрытие ресивера', 'Resiver yopilishi'],
   receiver_run: ['Запись наполнения ресивера', 'Resiverni to‘ldirish yozuvi'],
   chemical_mixer_discharge_created: ['Выгрузка из химического миксера записана', 'Kimyoviy aralashtirgichdan chiqarish qayd etildi'],

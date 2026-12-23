@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { apiRequest } from '../../api/client'
 import { DashboardShell } from '../../components/Layout/DashboardShell'
 import { Modal } from '../../components/Modal/Modal'
+import { RecyclingSuccessModal } from '../../components/Production/RecyclingSuccessModal'
 import { receiverApi, receiverModule, receiverProduct, receiverStatuses } from '../../constants/reactorReceivers'
 import { workshopTankTransfers } from '../../constants/workshopTankTransfers'
 import { t } from '../../i18n/core'
@@ -18,6 +19,7 @@ export function ReactorReceiversPage({ onLogout, token, user }) {
   const [decision, setDecision] = useState(null)
   const [busy, setBusy] = useState(false)
   const [decisionError, setDecisionError] = useState('')
+  const [saved, setSaved] = useState(null)
   const canRecord = user?.is_admin || user?.access?.[receiverModule]?.includes('create')
   const reactor = !reactorId || String(data?.reactor?.id) === reactorId ? data?.reactor : null
   const selectedReactorId = reactorId || String(reactor?.id ?? '')
@@ -36,7 +38,7 @@ export function ReactorReceiversPage({ onLogout, token, user }) {
 
   function confirmAction(action, number, run) {
     setDecisionError('')
-    setDecision({ action, number, reactor_id: reactor.id, loading_id: reactor.loading_id, run_id: run?.id, idempotency_key: createIdempotencyKey() })
+    setDecision({ action, number, reactor_id: reactor.id, last_run_id: reactor.last_run_id, run_id: run?.id, idempotency_key: createIdempotencyKey() })
   }
 
   async function submitAction(event) {
@@ -45,7 +47,8 @@ export function ReactorReceiversPage({ onLogout, token, user }) {
     setBusy(true)
     setDecisionError('')
     try {
-      await apiRequest(receiverApi, token, { method: 'POST', body: JSON.stringify(decision) })
+      const result = await apiRequest(receiverApi, token, { method: 'POST', body: JSON.stringify(decision) })
+      if (decision.action === 'open') setSaved(result)
       setDecision(null)
     } catch (failure) {
       setDecisionError(failure.message)
@@ -58,7 +61,7 @@ export function ReactorReceiversPage({ onLogout, token, user }) {
   const title = t('Ресиверы реактора')
   return (
     <DashboardShell title={title} onLogout={onLogout} user={user}>
-      <ProcessingPageHeader title={title} description={t('После загрузки первым открывается №1. Затем повторяется очередь №2 → №3 → №4 до новой загрузки.')} />
+      <ProcessingPageHeader title={title} description={t('Очередь ресиверов не зависит от загрузки реактора.')} />
       {error && <p className="access-error" role="alert">{t(error)}</p>}
       <section className="access-card receiver-control">
         <div className="panel-heading">
@@ -83,13 +86,17 @@ export function ReactorReceiversPage({ onLogout, token, user }) {
         </div>
         {reactor && <>
           <div className="receiver-summary">
-            <strong>{reactor.next_receiver == null ? t('Ожидается первая загрузка реактора.') : t`Следующий ресивер: №${reactor.next_receiver}`}</strong>
+            <strong>{reactor.open_receiver != null
+              ? t`Открыт ресивер №${reactor.open_receiver}`
+              : reactor.next_receivers.length
+                ? t`Можно открыть: ${reactor.next_receivers.map((number) => `№${number}`).join(', ')}`
+                : t('Для продолжения нужно слить ресивер по очереди.')}</strong>
             <span>{t('Последний фактический замер')}: {reactor.measured_at ? `${formatVolume(reactor.measured_liters)} · ${formatDateTime(reactor.measured_at)}` : t('Нет замера')}</span>
           </div>
           <div className="receiver-grid">
             {reactor.receivers.map(({ number, run }) => {
               const status = run?.status || 'drained'
-              const canOpen = canRecord && status === 'drained' && reactor.open_receiver == null && reactor.next_receiver === number
+              const canOpen = canRecord && reactor.next_receivers.includes(number)
               const outlet = workshopTankTransfers.find((item) => item.kind === (number === 1 ? 'raw_diesel_tank' : 'raw_spindle_tank'))
               const outletPermissions = user?.access?.[outlet.moduleCode]
               const canDrain = user?.is_admin || (outletPermissions?.includes('view') && outletPermissions.includes('create'))
@@ -117,6 +124,10 @@ export function ReactorReceiversPage({ onLogout, token, user }) {
           </div>
         </form>
       </Modal>}
+      {saved && <RecyclingSuccessModal onClose={() => setSaved(null)} user={user}>
+        <strong>{t(saved.reactor_name)} · {t`Ресивер №${saved.number}`}</strong>
+        <span>{t('Открыт')} · {formatDateTime(saved.opened_at, true)}</span>
+      </RecyclingSuccessModal>}
     </DashboardShell>
   )
 }

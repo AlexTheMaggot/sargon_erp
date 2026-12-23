@@ -1,4 +1,7 @@
 export const warehouseProductionMessages = {
+  'Настройте одну активную позицию и один постоянный склад для реагента.': 'Reagent uchun bitta faol nomenklatura va bitta doimiy omborni sozlang.',
+  'Источник реагента изменился. Обновите форму.': 'Reagent manbasi o‘zgardi. Shaklni yangilang.',
+  'Отрицательный остаток реагента': 'Reagentning manfiy qoldig‘i',
   'Выберите бентонит': 'Bentonitni tanlang',
   'Кислота': 'Kislota',
   'Реагенты в химический миксер': 'Kimyoviy aralashtirgich uchun reagentlar',

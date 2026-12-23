@@ -369,4 +369,4 @@ class RetireSalesPackagingMigrationTests(TransactionTestCase):
         self.assertEqual(archived.changes['issue_document_id'], issue.pk)
         self.assertEqual(WarehouseDocument.objects.filter(pk__in=[issue.pk, receipt.pk]).count(), 2)
         self.assertEqual(ProductionContainer.objects.get(pk=tank.pk).current_volume_liters, 150)
-        self.assertEqual(WarehouseBalance.objects.get(pk=balance.pk).quantity, 10)
+        self.assertEqual(WarehouseBalance.objects.values_list('quantity', flat=True).get(pk=balance.pk), 10)

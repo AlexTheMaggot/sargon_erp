@@ -594,7 +594,7 @@ class MaterialMovement(models.Model):
 
 class ReceiverRun(models.Model):
     reactor = models.ForeignKey(ProductionContainer, on_delete=models.PROTECT, related_name='receiver_runs')
-    loading = models.ForeignKey(MaterialMovement, on_delete=models.PROTECT, related_name='receiver_runs_started')
+    loading = models.ForeignKey(MaterialMovement, on_delete=models.PROTECT, related_name='receiver_runs_started', null=True, blank=True)
     number = models.PositiveSmallIntegerField()
     opened_at = models.DateTimeField(default=timezone.now)
     closed_at = models.DateTimeField(null=True, blank=True)
@@ -711,6 +711,27 @@ class OperationAuditLog(models.Model):
         return f'{self.action} · {self.object_type} #{self.object_id}'
 
 
+class LoginAuditLog(models.Model):
+    class Method(models.TextChoices):
+        ERP = 'erp', 'ERP'
+        MCP = 'mcp', 'MCP'
+
+    user_id = models.PositiveBigIntegerField(db_index=True)
+    username = models.CharField(max_length=150)
+    full_name = models.CharField(max_length=301, blank=True)
+    group_id = models.PositiveBigIntegerField(null=True, blank=True, db_index=True)
+    group_name = models.CharField(max_length=120, blank=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    browser = models.CharField(max_length=40, blank=True)
+    operating_system = models.CharField(max_length=40, blank=True)
+    method = models.CharField(max_length=3, choices=Method.choices)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        indexes = [models.Index(fields=['-created_at', '-id'], name='login_audit_time_idx')]
+
+
 class InventoryCategory(models.Model):
     name = models.CharField(max_length=120, unique=True)
     is_active = models.BooleanField(default=True)
@@ -802,6 +823,7 @@ class WarehouseBalance(models.Model):
     warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name='balances')
     item = models.ForeignKey(InventoryItem, on_delete=models.PROTECT, related_name='warehouse_balances')
     quantity = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    reagent_deficit = models.BooleanField(default=False)
     average_unit_cost = models.DecimalField(max_digits=18, decimal_places=2, default=0)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -809,7 +831,10 @@ class WarehouseBalance(models.Model):
         ordering = ['warehouse__name', 'item__name']
         constraints = [
             models.UniqueConstraint(fields=['warehouse', 'item'], name='unique_warehouse_item_balance'),
-            models.CheckConstraint(condition=models.Q(quantity__gte=0), name='warehouse_balance_quantity_nonnegative'),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=0, reagent_deficit=False) | models.Q(quantity__lt=0, reagent_deficit=True),
+                name='warehouse_balance_reagent_deficit_consistent',
+            ),
             models.CheckConstraint(
                 condition=models.Q(average_unit_cost__gte=0),
                 name='warehouse_balance_average_cost_nonnegative',

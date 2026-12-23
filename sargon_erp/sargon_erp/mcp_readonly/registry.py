@@ -107,7 +107,7 @@ DATASETS = {
     ),
     'warehouses': Dataset('warehouse', 'api_warehouse', 'name is_active created_at', date_column='created_at'),
     'warehouse_balances': Dataset(
-        'warehouse', 'api_warehousebalance', 'warehouse_id item_id quantity updated_at', 'average_unit_cost',
+        'warehouse', 'api_warehousebalance', 'warehouse_id item_id quantity reagent_deficit updated_at', 'average_unit_cost',
         date_column='updated_at',
     ),
     'warehouse_number_sequences': Dataset(
@@ -194,6 +194,12 @@ DATASETS = {
         date_column='created_at', require_dates=True, admin_only=True,
         projections=(('object_id', "CASE WHEN object_id ~ '^[0-9]{1,19}$' THEN object_id END"),),
     ),
+    'login_journal': Dataset(
+        'audit', 'api_loginauditlog',
+        'user_id username full_name group_id group_name browser operating_system method created_at',
+        date_column='created_at', require_dates=True, admin_only=True,
+        projections=(('ip_address', 'host(ip_address)'),),
+    ),
     'django_admin_events': Dataset(
         'audit', 'django_admin_log', 'action_time user_id content_type_id action_flag',
         date_column='action_time', require_dates=True, admin_only=True,
@@ -208,32 +214,39 @@ def available_datasets(profile):
     return {name: dataset for name, dataset in DATASETS.items() if profile == 'admin' or not dataset.admin_only}
 
 
-def views_sql():
-    statements = ['BEGIN;']
+def view_statements():
     for profile, schema in SCHEMAS.items():
-        statements.extend((f'CREATE SCHEMA {schema};', f'REVOKE ALL ON SCHEMA {schema} FROM PUBLIC;'))
         for name, dataset in available_datasets(profile).items():
             if dataset.schema(profile) != schema:
                 continue
             fields = ['id', *dataset.selected_columns(profile),
                       *(f'{expression} AS {alias}' for alias, expression in dataset.projections)]
             view = f'{schema}.{name}'
-            statements.append(f'CREATE VIEW {view} WITH (security_barrier = true) AS\n'
-                              f'    SELECT {", ".join(fields)} FROM public.{dataset.source};')
-            statements.append(f'REVOKE ALL ON {view} FROM PUBLIC;')
+            yield f'CREATE VIEW {view} WITH (security_barrier = true) AS\n    SELECT {", ".join(fields)} FROM public.{dataset.source};'
+            yield f'REVOKE ALL ON {view} FROM PUBLIC;'
+
+
+def views_sql():
+    statements = ['BEGIN;']
+    for schema in SCHEMAS.values():
+        statements.extend((f'CREATE SCHEMA {schema};', f'REVOKE ALL ON SCHEMA {schema} FROM PUBLIC;'))
+    statements.extend(view_statements())
     return '\n'.join([*statements, 'COMMIT;', ''])
 
 
-def grants_sql(profile):
+def grant_statements(profile, *, include_schema_usage=True):
     role = ROLES[profile]
-    statements = ['BEGIN;']
     for schema in SCHEMAS.values():
         views = [f'{schema}.{name}' for name, dataset in available_datasets(profile).items()
                  if dataset.schema(profile) == schema]
         if views:
-            statements.append(f'GRANT USAGE ON SCHEMA {schema} TO {role};')
-            statements.append(f'GRANT SELECT ON {", ".join(views)} TO {role};')
-    return '\n'.join([*statements, 'COMMIT;', ''])
+            if include_schema_usage:
+                yield f'GRANT USAGE ON SCHEMA {schema} TO {role};'
+            yield f'GRANT SELECT ON {", ".join(views)} TO {role};'
+
+
+def grants_sql(profile):
+    return '\n'.join(['BEGIN;', *grant_statements(profile), 'COMMIT;', ''])
 
 
 def main():

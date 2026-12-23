@@ -4,6 +4,7 @@ from .reactor_processing import reactor_receivers_view
 
 from .views import login_view
 from .views import login_options_view
+from .views import login_journal_view
 from .views import me_view
 from .views import my_interface_language_view
 from .views import access_group_detail_view
@@ -98,6 +99,7 @@ urlpatterns = [
     path('auth/me/', me_view, name='auth-me'),
     path('auth/me/language/', my_interface_language_view, name='auth-me-language'),
     path('access/users/', access_users_view, name='access-users'),
+    path('access/login-journal/', login_journal_view, name='login-journal'),
     path('access/users/<int:user_id>/', access_user_detail_view, name='access-user-detail'),
     path('access/groups/', access_groups_view, name='access-groups'),
     path('access/groups/<int:group_id>/', access_group_detail_view, name='access-group-detail'),

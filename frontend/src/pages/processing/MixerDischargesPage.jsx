@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { apiRequest } from '../../api/client'
 import { DashboardShell } from '../../components/Layout/DashboardShell'
+import { RecyclingSuccessModal } from '../../components/Production/RecyclingSuccessModal'
 import { formatNumber, t } from '../../i18n/core'
 import { createIdempotencyKey, formatDateTime } from './processingFormat'
+import { resolveAvailableId } from './processingSelection'
 import './OilFinishingPage.css'
 
 export function MixerDischargesPage({ config, onLogout, token, user }) {
@@ -18,7 +20,8 @@ export function MixerDischargesPage({ config, onLogout, token, user }) {
   const pending = useRef(false)
   const requestKey = useRef(null)
   const options = mixers || []
-  const mixerId = selectedMixerId || (options.length === 1 ? String(options[0].id) : '')
+  const mixerId = mixers ? resolveAvailableId(selectedMixerId, options) : selectedMixerId
+  if (mixerId !== selectedMixerId) setSelectedMixerId(mixerId)
   const canCreate = user?.is_admin || user?.access?.[config.moduleCode]?.includes('create')
   const canSubmit = Boolean(mixerId && Number.isFinite(Number(quantity)) && Number(quantity) > 0)
   const amountLabel = `${t('Количество')}, ${t(config.types[type].unit)}`
@@ -110,12 +113,13 @@ export function MixerDischargesPage({ config, onLogout, token, user }) {
               </div>
             </fieldset>
           </form>}
-          {saved && <div className="production-loading-success" role="status">
-            <strong>{t('Выгрузка записана')}</strong>
-            <div>{t(saved.mixer_name)} · {t(config.types[saved.discharge_type].label)} · {formatNumber(saved.quantity, { maximumFractionDigits: 3 })} {t(saved.quantity_unit)} · {formatDateTime(saved.created_at)}</div>
-          </div>}
         </article>
       </section>
+      {saved && <RecyclingSuccessModal title={t('Выгрузка записана')} user={user} onClose={() => setSaved(null)}>
+        <span>{t(saved.mixer_name)} · {t(config.types[saved.discharge_type].label)}</span>
+        <strong>{formatNumber(saved.quantity, { maximumFractionDigits: 3 })} {t(saved.quantity_unit)}</strong>
+        <small>{formatDateTime(saved.created_at)}</small>
+      </RecyclingSuccessModal>}
     </DashboardShell>
   )
 }

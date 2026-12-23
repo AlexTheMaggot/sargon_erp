@@ -46,18 +46,17 @@ class ProcessingRouteTests(TestCase):
                         destination_field: self.containers[destination_kind].pk,
                     })
                     self.assertEqual(response.status_code, 201, response.content)
-                loading_id = response.json()['id']
                 reactor_id = self.containers['processing_workshop'].pk
-                for number in range(1, 2 if product == 'diesel' else 3):
-                    opened = self.post('receiver-runs', {
-                        'reactor_id': reactor_id, 'number': number, 'loading_id': loading_id, 'action': 'open',
-                    })
-                    self.assertEqual(opened.status_code, 201, opened.content)
-                    run_id = opened.json()['id']
-                    closed = self.post('receiver-runs', {
-                        'reactor_id': reactor_id, 'number': number, 'run_id': run_id, 'action': 'close',
-                    })
-                    self.assertEqual(closed.status_code, 200, closed.content)
+                number = 1 if product == 'diesel' else 2
+                opened = self.post('receiver-runs', {
+                    'reactor_id': reactor_id, 'number': number, 'action': 'open',
+                })
+                self.assertEqual(opened.status_code, 201, opened.content)
+                run_id = opened.json()['id']
+                closed = self.post('receiver-runs', {
+                    'reactor_id': reactor_id, 'number': number, 'run_id': run_id, 'action': 'close',
+                })
+                self.assertEqual(closed.status_code, 200, closed.content)
                 transfer = self.post(f'movements/workshop-to-raw-{product}-tank', {
                     'receiver_run_id': run_id, 'destination_tank_id': self.containers[f'raw_{product}_tank'].pk,
                 })

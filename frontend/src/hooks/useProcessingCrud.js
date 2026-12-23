@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { apiRequest } from '../api/client'
 import { submitProcessingMovement } from '../api/processingBalances'
-import { useBalanceConfirmation } from './useBalanceConfirmation'
 import { oilContainerApiPath, oilContainerConfig } from '../constants/oilFinishing'
 
 const containerPaths = {
@@ -18,7 +17,6 @@ const containerPaths = {
 const allContainerKinds = Object.keys(containerPaths)
 
 export function useProcessingCrud(token, { containerKinds = allContainerKinds, loadJournal = false, loadOilGrades = false, receiverOutlet } = {}) {
-  const { confirmWarnings, balanceConfirmation } = useBalanceConfirmation(receiverOutlet)
   const [receivingTanks, setReceivingTanks] = useState([])
   const [boilers, setBoilers] = useState([])
   const [chemicalMixers, setChemicalMixers] = useState([])
@@ -28,6 +26,7 @@ export function useProcessingCrud(token, { containerKinds = allContainerKinds, l
   const [oilContainers, setOilContainers] = useState({})
   const [oilGrades, setOilGrades] = useState([])
   const [receiverRuns, setReceiverRuns] = useState([])
+  const [referenceLoaded, setReferenceLoaded] = useState(false)
   const [journal, setJournal] = useState({ items: [], total: 0, page: 1, page_count: 1 })
   const [error, setError] = useState('')
   const containerKindsKey = [...containerKinds].sort().join(',')
@@ -48,6 +47,7 @@ export function useProcessingCrud(token, { containerKinds = allContainerKinds, l
     if (dataByKind.raw_diesel_tank) setRawDieselTanks(dataByKind.raw_diesel_tank.items)
     if (dataByKind.raw_spindle_tank) setRawSpindleTanks(dataByKind.raw_spindle_tank.items)
     if (receivers) setReceiverRuns(receivers.items)
+    setReferenceLoaded(true)
   }, [containerKindsKey, receiverOutlet, token])
 
   const fetchJournal = useCallback(async (filters = {}, page = 1) => {
@@ -147,15 +147,15 @@ export function useProcessingCrud(token, { containerKinds = allContainerKinds, l
   }
 
   function createTankToBoilerMovement(form) {
-    return runOperation(() => submitProcessingMovement('/api/processing/movements/tank-to-boiler/', token, form, confirmWarnings))
+    return runOperation(() => submitProcessingMovement('/api/processing/movements/tank-to-boiler/', token, form))
   }
 
   function createWorkshopLoading(form) {
-    return runOperation(() => submitProcessingMovement('/api/processing/movements/boiler-to-workshop/', token, form, confirmWarnings))
+    return runOperation(() => submitProcessingMovement('/api/processing/movements/boiler-to-workshop/', token, form))
   }
 
   function createWorkshopTankLoading(endpoint, form) {
-    return runOperation(() => submitProcessingMovement(`/api/processing/movements/${endpoint}/`, token, form, confirmWarnings))
+    return runOperation(() => submitProcessingMovement(`/api/processing/movements/${endpoint}/`, token, form))
   }
 
   function compensateMovement(movementId, reason) {
@@ -166,7 +166,6 @@ export function useProcessingCrud(token, { containerKinds = allContainerKinds, l
   }
 
   return {
-    balanceConfirmation,
     boilers,
     chemicalMixers,
     compensateMovement,
@@ -183,6 +182,7 @@ export function useProcessingCrud(token, { containerKinds = allContainerKinds, l
     rawDieselTanks,
     rawSpindleTanks,
     receiverRuns,
+    referenceLoaded,
     receivingTanks,
     saveContainer,
   }

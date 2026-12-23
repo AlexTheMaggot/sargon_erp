@@ -54,7 +54,7 @@ fi
 npm run build
 
 cd "$APP_DIR"
-"$APP_DIR/venv/bin/python" sargon_erp/manage.py migrate --noinput
+"$APP_DIR/venv/bin/python" sargon_erp/manage.py migrate_with_mcp
 "$APP_DIR/venv/bin/python" sargon_erp/manage.py collectstatic --noinput
 "$APP_DIR/venv/bin/python" sargon_erp/manage.py check
 

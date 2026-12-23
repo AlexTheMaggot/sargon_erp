@@ -12,8 +12,8 @@ from .processing_balances import balance_error, balance_warnings
 
 MODULE_CODE = 'reactor-receivers'
 REACTOR_KIND = ProductionContainer.KIND_PROCESSING_WORKSHOP
-LOADING_TYPE = MaterialMovement.TYPE_BOILER_TO_REACTOR
 RECEIVER_NUMBERS = (1, 2, 3, 4)
+RECEIVER_TRANSITIONS = {1: (2,), 2: (1, 3), 3: (1, 4), 4: (1, 2)}
 RUSSIAN_RECEIVER = 'Ресивер'
 INVALID_OPERATION = 'Выберите нужное оборудование и укажите корректные данные операции.'
 STALE_RECEIVER = 'Состояние ресивера изменилось. Обновите список и повторите действие.'
@@ -50,21 +50,17 @@ def _runs():
     )
 
 
-def _latest_loading(reactor):
-    return reactor.incoming_movements.filter(movement_type=LOADING_TYPE, is_compensated=False).order_by('-pk').first()
-
-
 def _current_runs(reactor):
     return list(_runs().filter(reactor=reactor).order_by('number', '-pk').distinct('number'))
 
 
-def _next_receiver(loading, runs):
-    if loading is None:
-        return None
+def _next_receivers(runs):
+    if any(run.closed_at is None for run in runs):
+        return []
     latest = max(runs, key=lambda run: run.pk, default=None)
-    if latest is None or loading.pk != latest.loading_id:
-        return 1
-    return 2 if latest.number == 4 else latest.number + 1
+    candidates = RECEIVER_TRANSITIONS[latest.number] if latest else (1,)
+    blocked = {run.number for run in runs if not run.is_drained}
+    return [number for number in candidates if number not in blocked]
 
 
 def last_reactor_measurement(reactor):
@@ -123,14 +119,13 @@ def reactor_receivers_view(request):
         if reactor is None:
             return JsonResponse({'reactors': items, 'reactor': None, 'history': [], 'page': 1, 'page_count': 1})
         runs = {run.number: run for run in _current_runs(reactor)}
-        loading = _latest_loading(reactor)
         page = Paginator(_runs().filter(reactor=reactor).order_by('-pk'), 10).get_page(request.GET.get('page', 1))
         return JsonResponse({
             'reactors': items,
             'reactor': {
                 **_serialize_reactor(reactor, last_reactor_measurement(reactor)),
-                'loading_id': loading.pk if loading else None,
-                'next_receiver': _next_receiver(loading, list(runs.values())),
+                'last_run_id': max((run.pk for run in runs.values()), default=None),
+                'next_receivers': _next_receivers(list(runs.values())),
                 'open_receiver': next((run.number for run in runs.values() if run.closed_at is None), None),
                 'receivers': [{
                     'number': number, 'run': _serialize_run(runs[number]) if number in runs else None,
@@ -148,10 +143,11 @@ def reactor_receivers_view(request):
     number = _positive_id(body.get('number'))
     action = body.get('action')
     key = _key(body)
-    loading_id = _positive_id(body.get('loading_id'))
     run_id = _positive_id(body.get('run_id'))
+    last_run_id = _positive_id(body.get('last_run_id'))
     if (not reactor_id or number not in RECEIVER_NUMBERS or action not in ('open', 'close') or not key
-            or (action == 'open' and not loading_id) or (action == 'close' and not run_id)):
+            or (action == 'open' and body.get('last_run_id') is not None and not last_run_id)
+            or (action == 'close' and not run_id)):
         return _json_error(INVALID_OPERATION, 400)
 
     with transaction.atomic():
@@ -162,7 +158,6 @@ def reactor_receivers_view(request):
         if existing:
             actor_id = existing.opened_by_id if action == 'open' else existing.closed_by_id
             if (actor_id != user.pk or existing.reactor_id != reactor_id or existing.number != number
-                    or (action == 'open' and existing.loading_id != loading_id)
                     or (action == 'close' and existing.pk != run_id)):
                 return _json_error('Idempotency key is already used.', 409)
             return JsonResponse(_serialize_run(existing))
@@ -175,13 +170,12 @@ def reactor_receivers_view(request):
             run.closed_at, run.close_key, run.closed_by = timezone.now(), key, user
             run.save(update_fields=['closed_at', 'close_key', 'closed_by'])
         else:
-            loading = _latest_loading(reactor)
             runs = _current_runs(reactor)
-            previous_run = next((run for run in runs if run.number == number), None)
-            if (loading is None or loading.pk != loading_id or _next_receiver(loading, runs) != number
-                    or any(run.closed_at is None for run in runs) or (previous_run and not previous_run.is_drained)):
+            latest_id = max((run.pk for run in runs), default=None)
+            if (number not in _next_receivers(runs)
+                    or ('last_run_id' in body and last_run_id != latest_id)):
                 return _json_error(STALE_RECEIVER, 409)
-            run = ReceiverRun.objects.create(reactor=reactor, number=number, loading=loading, opened_by=user, open_key=key)
+            run = ReceiverRun.objects.create(reactor=reactor, number=number, opened_by=user, open_key=key)
             run.is_drained = False
         _audit_operation(f'receiver_{action}', 'receiver_run', run.pk, user, {'reactor': reactor.display_name, 'number': number})
         return JsonResponse(_serialize_run(run), status=201 if action == 'open' else 200)

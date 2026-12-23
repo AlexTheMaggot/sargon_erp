@@ -2,12 +2,13 @@ from decimal import Decimal
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
+from django.db import IntegrityError, transaction
 from django.test import TestCase
 
 from .auth import create_access_token
 from .models import (
-    AccessGroup, InventoryCategory, InventoryItem, MaterialMovement, ProductionContainer, UnitOfMeasure,
-    UserProfile, Warehouse, WarehouseBalance, WarehouseDocument, WarehouseMovement,
+    AccessGroup, City, InventoryCategory, InventoryItem, MaterialMovement, OperationAuditLog, ProductionContainer,
+    Supplier, UnitOfMeasure, UserProfile, Warehouse, WarehouseBalance, WarehouseDocument, WarehouseDocumentLine, WarehouseMovement,
 )
 
 
@@ -63,9 +64,13 @@ class ChemicalReagentTests(TestCase):
         self.assertEqual((item['item']['id'], item['item']['unit']['symbol'], item['quantity']), (self.acid.pk, 'л', '0.00'))
         self.assertIn({'id': self.mixer.pk, 'name': self.mixer.display_name}, result['mixers'])
         self.assertNotIn(self.filter.pk, {mixer['id'] for mixer in result['mixers']})
+        self.assertEqual(result['reagent_source'], item)
         self.assertFalse(self.acid.warehouse_balances.exists())
-        self.assertEqual(self.post(ACID_API, self.load_payload(self.acid)).status_code, 400)
-        self.assertFalse(WarehouseDocument.objects.exists())
+        response = self.post(ACID_API, self.load_payload(self.acid))
+        self.assertEqual(response.status_code, 201, response.content)
+        balance = WarehouseBalance.objects.get(warehouse=self.warehouse, item=self.acid)
+        self.assertEqual(balance.quantity, Decimal('-1.25'))
+        self.assertTrue(balance.reagent_deficit)
         for unit in (self.liters, self.kilograms):
             response = self.post(ITEMS_API, self.acid_item_payload(name='Другой материал', unit_id=unit.pk), self.admin_headers)
             self.assertEqual(response.status_code, 400)
@@ -107,6 +112,90 @@ class ChemicalReagentTests(TestCase):
             self.assertEqual(self.client.get(path + 'reference-data/', **self.headers).json()['materials'][0]['quantity'], '50.00')
         self.assertEqual(self.client.get(ACID_API, **self.headers).json()['items'], [])
         self.assertEqual(WarehouseMovement.objects.count(), 2)
+
+    def test_reagent_deficit_replay_audit_and_receipt_recovers_stock_at_receipt_cost(self):
+        self.bentonite_balance.quantity = Decimal('20.00')
+        self.bentonite_balance.average_unit_cost = Decimal('12.00')
+        self.bentonite_balance.save()
+        payload = self.load_payload(self.bentonite, '30')
+        first = self.post(MIXER_BENTONITE_API, payload)
+        self.assertEqual(first.status_code, 201, first.content)
+        self.assertEqual(self.post(MIXER_BENTONITE_API, payload).status_code, 200)
+        self.bentonite_balance.refresh_from_db()
+        self.assertEqual(self.bentonite_balance.quantity, Decimal('-10.00'))
+        self.assertTrue(self.bentonite_balance.reagent_deficit)
+        movement = WarehouseMovement.objects.get()
+        self.assertEqual(movement.unit_cost, Decimal('12.00'))
+        audit = OperationAuditLog.objects.get(action='reagent_loading')
+        self.assertEqual(audit.changes['quantity_after'], '-10.00')
+        self.assertTrue(audit.changes['reagent_deficit'])
+        journal = self.client.get('/api/processing/journal/', {'balance_warnings': '1'}, **self.admin_headers).json()
+        self.assertEqual(journal['warning_summary'], [{'user': self.operator.username, 'count': 1}])
+        overview = self.client.get('/api/warehouse/overview/', **self.admin_headers).json()
+        row = next(row for row in overview['balances'] if row['item']['id'] == self.bentonite.pk)
+        self.assertEqual(row['quantity'], '-10.00')
+        self.assertTrue(row['reagent_deficit'])
+        normal_issue = WarehouseDocument.objects.create(number='TEST-NORMAL-ISSUE', document_type='issue',
+                                                        source_warehouse=self.warehouse, purpose='Test', created_by=self.admin)
+        WarehouseDocumentLine.objects.create(document=normal_issue, item=self.bentonite, quantity=1)
+        self.assertEqual(self.post(f'/api/warehouse/documents/{normal_issue.pk}/post/', {}, self.admin_headers).status_code, 400)
+        city = City.objects.create(name='Test reagent city')
+        supplier = Supplier.objects.create(company_name='Test reagent supplier', city=city)
+        for number, quantity, price, expected in ((1, 4, 18, -6), (2, 100, 20, 94)):
+            receipt = WarehouseDocument.objects.create(number=f'TEST-REAGENT-RECEIPT-{number}', document_type='receipt',
+                                                       destination_warehouse=self.warehouse, supplier=supplier, created_by=self.admin)
+            WarehouseDocumentLine.objects.create(document=receipt, item=self.bentonite, quantity=quantity, unit_price=price)
+            response = self.post(f'/api/warehouse/documents/{receipt.pk}/post/', {}, self.admin_headers)
+            self.assertEqual(response.status_code, 200, response.content)
+            self.bentonite_balance.refresh_from_db()
+            self.assertEqual(self.bentonite_balance.quantity, Decimal(expected))
+            self.assertEqual(self.bentonite_balance.average_unit_cost, Decimal(price))
+            self.assertEqual(self.bentonite_balance.reagent_deficit, expected < 0)
+        movement.refresh_from_db()
+        self.assertEqual(movement.unit_cost, Decimal('12.00'))
+
+    def test_last_cost_is_preserved_at_zero_and_cancelling_deficit_restores_stock(self):
+        balance = WarehouseBalance.objects.create(warehouse=self.warehouse, item=self.acid, quantity=2, average_unit_cost=7)
+        self.assertEqual(self.post(ACID_API, self.load_payload(self.acid, '2')).status_code, 201)
+        balance.refresh_from_db()
+        self.assertEqual((balance.quantity, balance.average_unit_cost), (0, 7))
+        result = self.post(ACID_API, self.load_payload(self.acid, '1'))
+        self.assertEqual(result.status_code, 201, result.content)
+        document = WarehouseDocument.objects.get(pk=result.json()['id'])
+        self.assertEqual(document.movements.get().unit_cost, 7)
+        balance.refresh_from_db()
+        self.assertTrue(balance.reagent_deficit)
+        self.assertEqual(self.post(f'/api/warehouse/documents/{document.pk}/cancel/', {}, self.admin_headers).status_code, 200)
+        balance.refresh_from_db()
+        self.assertEqual((balance.quantity, balance.average_unit_cost, balance.reagent_deficit), (0, 7, False))
+
+    def test_sand_mixer_uses_same_negative_bentonite_balance_and_last_known_price(self):
+        self.bentonite_balance.delete()
+        self.bentonite.last_purchase_price = Decimal('8.50')
+        self.bentonite.save(update_fields=['last_purchase_price'])
+        sand_mixer = ProductionContainer.objects.create(kind='finishing_mixer', number=91,
+                                                        system_code='shared-deficit-sand', capacity_liters=100)
+        self.assertEqual(self.post(MIXER_BENTONITE_API, self.load_payload(self.bentonite, '2')).status_code, 201)
+        self.assertEqual(self.post(SAND_BENTONITE_API, self.load_payload(self.bentonite, '3', mixer_id=sand_mixer.pk)).status_code, 201)
+        balance = WarehouseBalance.objects.get(warehouse=self.warehouse, item=self.bentonite)
+        self.assertEqual((balance.quantity, balance.average_unit_cost, balance.reagent_deficit), (Decimal('-5.00'), Decimal('8.50'), True))
+        self.assertEqual(list(WarehouseMovement.objects.values_list('unit_cost', flat=True)), [Decimal('8.50')] * 2)
+
+    def test_ambiguous_reagent_source_does_not_choose_a_warehouse_or_item(self):
+        second = Warehouse.objects.create(name='Second reagent warehouse')
+        self.bentonite.permanent_warehouses.add(second)
+        for endpoint in (MIXER_BENTONITE_API, SAND_BENTONITE_API):
+            reference = self.client.get(endpoint + 'reference-data/', **self.headers).json()
+            self.assertIsNone(reference['reagent_source'])
+        response = self.post(MIXER_BENTONITE_API, self.load_payload(self.bentonite))
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(WarehouseDocument.objects.exists())
+        self.bentonite.permanent_warehouses.remove(second)
+        self.assertEqual(self.client.get(MIXER_BENTONITE_API + 'reference-data/', **self.headers).json()['reagent_source']['warehouse_id'], self.warehouse.pk)
+
+    def test_unmarked_negative_balance_is_rejected_by_database(self):
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            WarehouseBalance.objects.create(warehouse=self.warehouse, item=self.acid, quantity=-1)
 
     def test_wrong_material_inactive_mixer_and_unrelated_warehouse_access_are_rejected(self):
         self.assertEqual(self.client.get(ACID_API).status_code, 401)

@@ -1,0 +1,72 @@
+.login-journal-card {
+  min-width: 0;
+}
+
+.login-journal-filters {
+  display: grid;
+  grid-template-columns: minmax(170px, 1fr) minmax(140px, 0.7fr) minmax(140px, 0.7fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+
+.login-journal-filters input {
+  min-width: 0;
+  width: 100%;
+}
+
+.login-journal-table {
+  min-width: 0;
+  overflow-x: auto;
+  border: 1px solid #d6e3dc;
+  border-radius: 8px;
+}
+
+.login-journal-table table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 13px;
+}
+
+.login-journal-table th,
+.login-journal-table td {
+  padding: 10px;
+  border-bottom: 1px solid #edf3ef;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+.login-journal-table th {
+  color: #355b49;
+  background: #f2f8f4;
+  white-space: nowrap;
+}
+
+.login-journal-table td:first-child {
+  white-space: nowrap;
+}
+
+.login-journal-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.login-journal-method {
+  display: inline-block;
+  color: #165c43;
+  background: #e8f4ed;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-weight: 700;
+}
+
+@media (max-width: 900px) {
+  .login-journal-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 480px) {
+  .login-journal-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

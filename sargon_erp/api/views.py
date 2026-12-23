@@ -1,5 +1,6 @@
 import json
 from collections import Counter
+from datetime import date
 from decimal import Decimal
 from decimal import InvalidOperation
 from decimal import ROUND_HALF_UP
@@ -10,6 +11,7 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.contrib.auth import authenticate
 from django.contrib.auth import get_user_model
+from django.core.paginator import Paginator
 from django.db import IntegrityError
 from django.db import transaction
 from django.db.models import Max
@@ -30,12 +32,14 @@ from django.views.decorators.http import require_POST
 
 from .auth import create_access_token
 from .auth import get_user_from_token
+from .login_audit import record_login
 from .consumers import OPERATIONS_GROUP
 from .models import AccessGroup
 from .models import ChemicalMixerDischarge
 from .models import City
 from .models import GroupModuleAccess
 from .models import LaboratoryAnalysis
+from .models import LoginAuditLog
 from .models import Module
 from .models import MaterialMovement
 from .models import OperationAuditLog
@@ -1200,7 +1204,9 @@ def _compensate_movement(movement_id, user, reason):
             compensation_source = destination
             compensation_destination = None
         elif movement.movement_type == MaterialMovement.TYPE_BOILER_TO_REACTOR:
-            if movement.receiver_runs_started.exists():
+            if movement.receiver_runs_started.exists() or (destination and destination.receiver_runs.filter(
+                Q(closed_at__isnull=True) | Q(closed_at__gte=movement.created_at),
+            ).exists()):
                 return None, 'Нельзя отменить загрузку, по которой уже открывали ресивер.'
             if source is None or destination is None or source.current_volume_liters + movement.volume_liters > source.capacity_liters:
                 return None, 'Compensation would overflow the receiving tank.'
@@ -1331,9 +1337,65 @@ def login_view(request):
     if user is None:
         return JsonResponse({'detail': 'Invalid username or password.'}, status=401)
 
+    with transaction.atomic():
+        response = JsonResponse({
+            'access': create_access_token(user),
+            'user': _serialize_current_user(user),
+        })
+        record_login(request, user, LoginAuditLog.Method.ERP)
+    return response
+
+
+@never_cache
+@require_GET
+def login_journal_view(request):
+    user, error = _require_admin(request)
+    if error:
+        return error
+    if not user.is_active:
+        return _json_error('Authentication required.', status=401)
+
+    query = request.GET.get('query', '').strip()
+    group = request.GET.get('group', '').strip()
+    try:
+        date_from = date.fromisoformat(request.GET['date_from']) if request.GET.get('date_from') else None
+        date_to = date.fromisoformat(request.GET['date_to']) if request.GET.get('date_to') else None
+        page = int(request.GET.get('page', '1'))
+        if page < 1 or len(query) > 300 or len(group) > 120 or (date_from and date_to and date_from > date_to):
+            raise ValueError
+    except ValueError:
+        return _json_error('Invalid login journal filters.', status=400)
+
+    entries = LoginAuditLog.objects.all()
+    total_count = entries.count()
+    if query:
+        entries = entries.filter(Q(username__icontains=query) | Q(full_name__icontains=query))
+    if group:
+        entries = entries.filter(group_name__icontains=group)
+    if date_from:
+        entries = entries.filter(created_at__date__gte=date_from)
+    if date_to:
+        entries = entries.filter(created_at__date__lte=date_to)
+    paginator = Paginator(entries, 20)
+    result = paginator.get_page(page)
     return JsonResponse({
-        'access': create_access_token(user),
-        'user': _serialize_current_user(user),
+        'items': [{
+            'id': entry.pk,
+            'user_id': entry.user_id,
+            'username': entry.username,
+            'full_name': entry.full_name,
+            'group_id': entry.group_id,
+            'group_name': entry.group_name,
+            'ip_address': entry.ip_address,
+            'browser': entry.browser,
+            'operating_system': entry.operating_system,
+            'method': entry.method,
+            'created_at': entry.created_at.isoformat(),
+        } for entry in result],
+        'page': result.number,
+        'page_count': paginator.num_pages,
+        'filtered_count': paginator.count,
+        'total_count': total_count,
     })
 
 
@@ -2806,7 +2868,7 @@ def processing_journal_view(request):
     warning_report = request.GET.get('balance_warnings') == '1'
     if warning_report:
         movements = movements.exclude(balance_warnings=[])
-        audits = audits.none()
+        audits = audits.filter(action='reagent_loading', changes__reagent_deficit=True)
 
     if source or destination or query:
         old_prefix = Value(LEGACY_MIXER_SNAPSHOT_PREFIX)
@@ -2871,7 +2933,7 @@ def processing_journal_view(request):
         page = page_count
     start = (page - 1) * page_size
     warning_summary = [{'user': username, 'count': count}
-                       for username, count in Counter(item['created_by'] for item in items).most_common()] if warning_report else []
+                       for username, count in Counter(item.get('created_by', item.get('user', '')) for item in items).most_common()] if warning_report else []
     return JsonResponse({
         'items': items[start:start + page_size],
         'total': total,
@@ -3036,6 +3098,7 @@ def _serialize_warehouse_balance(balance):
         'warehouse': _serialize_warehouse(balance.warehouse),
         'item': _serialize_inventory_item(balance.item),
         'quantity': str(balance.quantity),
+        'reagent_deficit': balance.reagent_deficit,
         'average_unit_cost': str(balance.average_unit_cost),
         'total_value': str((balance.quantity * balance.average_unit_cost).quantize(Decimal('0.01'))),
         'updated_at': balance.updated_at.isoformat(),
@@ -3192,26 +3255,42 @@ def _locked_warehouse_balance(warehouse, item):
 
 
 def _add_to_warehouse_balance(balance, quantity, unit_cost):
-    current_value = balance.quantity * balance.average_unit_cost
+    current_value = max(balance.quantity, Decimal('0.00')) * balance.average_unit_cost
     incoming_value = quantity * unit_cost
     new_quantity = balance.quantity + quantity
+    was_negative = balance.quantity < 0
     balance.quantity = new_quantity
-    balance.average_unit_cost = (
-        ((current_value + incoming_value) / new_quantity).quantize(Decimal('0.01'))
-        if new_quantity > 0
-        else Decimal('0.00')
+    balance.reagent_deficit = new_quantity < 0
+    if was_negative:
+        balance.average_unit_cost = unit_cost
+    elif new_quantity > 0:
+        balance.average_unit_cost = ((current_value + incoming_value) / new_quantity).quantize(Decimal('0.01'))
+    else:
+        balance.average_unit_cost = Decimal('0.00')
+    balance.save(update_fields=['quantity', 'reagent_deficit', 'average_unit_cost', 'updated_at'])
+
+
+def _remove_from_warehouse_balance(balance, quantity, *, allow_reagent_deficit=False):
+    allow_reagent_deficit = allow_reagent_deficit and balance.item.production_material in (
+        InventoryItem.MATERIAL_ACID, InventoryItem.MATERIAL_BENTONITE,
     )
-    balance.save(update_fields=['quantity', 'average_unit_cost', 'updated_at'])
-
-
-def _remove_from_warehouse_balance(balance, quantity):
-    if balance.quantity < quantity:
+    if balance.quantity < quantity and not allow_reagent_deficit:
         raise ValueError(f'Недостаточный остаток позиции «{balance.item.name}» на складе «{balance.warehouse.name}».')
     unit_cost = balance.average_unit_cost
+    if allow_reagent_deficit and balance.quantity <= 0 and unit_cost == 0:
+        last_cost = WarehouseMovement.objects.filter(warehouse=balance.warehouse, item=balance.item).order_by('-pk').values_list(
+            'unit_cost', flat=True,
+        ).first()
+        unit_cost = last_cost if last_cost is not None else balance.item.last_purchase_price
+    if balance.quantity - quantity <= Decimal('-10000000000000000'):
+        raise ValueError('Итоговый остаток превышает допустимую точность учёта.')
     balance.quantity -= quantity
-    if balance.quantity == 0:
+    balance.reagent_deficit = balance.quantity < 0
+    if allow_reagent_deficit:
+        balance.average_unit_cost = unit_cost
+    elif balance.quantity == 0:
         balance.average_unit_cost = Decimal('0.00')
-    balance.save(update_fields=['quantity', 'average_unit_cost', 'updated_at'])
+    balance.save(update_fields=['quantity', 'reagent_deficit', 'average_unit_cost', 'updated_at'])
     return unit_cost
 
 
@@ -3529,7 +3608,7 @@ def warehouse_overview_view(request):
         return error
     if not (_is_admin(user) or _has_permission(user, MODULE_WAREHOUSE_ACCOUNTING, PERMISSION_VIEW)):
         return _permission_denied()
-    balances = list(WarehouseBalance.objects.select_related('warehouse', 'item__category', 'item__unit').filter(quantity__gt=0))
+    balances = list(WarehouseBalance.objects.select_related('warehouse', 'item__category', 'item__unit').exclude(quantity=0))
     total_value = sum(
         (balance.quantity * balance.average_unit_cost for balance in balances),
         Decimal('0.00'),
@@ -3547,7 +3626,7 @@ def warehouse_overview_view(request):
                 rows[key] = {
                     'id': f'permanent-{warehouse.pk}-{item.pk}',
                     'warehouse': _serialize_warehouse(warehouse), 'item': _serialize_inventory_item(item),
-                    'quantity': '0.00', 'average_unit_cost': '0.00', 'total_value': '0.00', 'updated_at': None,
+                    'quantity': '0.00', 'reagent_deficit': False, 'average_unit_cost': '0.00', 'total_value': '0.00', 'updated_at': None,
                 }
             rows[key]['is_permanent'] = True
     return JsonResponse({
@@ -3682,6 +3761,9 @@ def warehouse_document_post_view(request, document_id):
             return JsonResponse({'detail': 'Можно провести только черновик.'}, status=423)
         if not _is_admin(user) and timezone.localtime(document.document_date).date() != timezone.localdate():
             return JsonResponse({'detail': 'Проводить документы другой датой может только администратор.'}, status=403)
+        if document.document_type == WarehouseDocument.TYPE_RECEIPT:
+            list(InventoryItem.objects.select_for_update().filter(pk__in=[line.item_id for line in document.lines.all()])
+                 .order_by('pk').values_list('pk', flat=True))
         try:
             for line in document.lines.all():
                 if document.document_type == WarehouseDocument.TYPE_RECEIPT:
@@ -3898,17 +3980,27 @@ def _serialize_production_loading(document):
     return result
 
 
+def _production_loading_items(target, *, lock=False):
+    eligible = InventoryItem.objects.filter(
+        production_material__in=PRODUCTION_LOADING_CONFIG[target][1],
+        is_active=True, category__is_active=True, unit__is_active=True,
+    ).select_related('category', 'unit').prefetch_related('permanent_warehouses').order_by('pk')
+    if lock:
+        eligible = eligible.select_for_update(of=('self',))
+    return [item for item in eligible if _production_material_unit_is_valid(item.production_material, item.unit.symbol)]
+
+
+def _reagent_source_pairs(items):
+    return [(item.pk, warehouse.pk) for item in items for warehouse in item.permanent_warehouses.all() if warehouse.is_active]
+
+
 @require_GET
 def production_loading_reference_view(request, target):
     user, error = _production_loading_user(request, target)
     if error:
         return error
     mixer_kind = PRODUCTION_LOADING_MIXER_KINDS.get(target)
-    eligible = InventoryItem.objects.filter(
-        production_material__in=PRODUCTION_LOADING_CONFIG[target][1],
-        is_active=True, category__is_active=True, unit__is_active=True,
-    ).select_related('category', 'unit').prefetch_related('permanent_warehouses')
-    items = [item for item in eligible if _production_material_unit_is_valid(item.production_material, item.unit.symbol)]
+    items = _production_loading_items(target)
     balances = {
         (balance.warehouse_id, balance.item_id): balance.quantity
         for balance in WarehouseBalance.objects.filter(item_id__in=[item.pk for item in items])
@@ -3928,6 +4020,7 @@ def production_loading_reference_view(request, target):
         mixers = ProductionContainer.objects.filter(kind=mixer_kind, is_active=True)
         return JsonResponse({
             'warehouses': list(warehouses.values()), 'materials': rows,
+            'reagent_source': rows[0] if len(rows) == 1 else None,
             'mixers': [{'id': mixer.pk, 'name': mixer.display_name} for mixer in mixers],
         })
     return JsonResponse({'warehouses': list(warehouses.values()), 'materials': rows, **_production_material_state(target)})
@@ -4004,11 +4097,20 @@ def production_loadings_view(request, target):
             warehouse = Warehouse.objects.filter(pk=warehouse_id, is_active=True).first()
             if warehouse is None:
                 raise ValueError('Выбранный склад не найден или неактивен.')
-            items = {
-                item.pk: item for item in InventoryItem.objects.select_for_update(of=('self',)).select_related('unit', 'category').filter(
-                    pk__in=[line['item_id'] for line in lines], is_active=True,
-                ).order_by('pk')
-            }
+            if mixer_kind:
+                eligible = _production_loading_items(target, lock=True)
+                pairs = _reagent_source_pairs(eligible)
+                if len(pairs) != 1:
+                    raise ValueError('Настройте одну активную позицию и один постоянный склад для реагента.')
+                if pairs[0] != (lines[0]['item_id'], warehouse.pk):
+                    raise ValueError('Источник реагента изменился. Обновите форму.')
+                items = {item.pk: item for item in eligible}
+            else:
+                items = {
+                    item.pk: item for item in InventoryItem.objects.select_for_update(of=('self',)).select_related('unit', 'category').filter(
+                        pk__in=[line['item_id'] for line in lines], is_active=True,
+                    ).order_by('pk')
+                }
             for line in lines:
                 item = items.get(line['item_id'])
                 if (item is None or not item.unit.is_active or not item.category.is_active
@@ -4031,11 +4133,19 @@ def production_loadings_view(request, target):
             for line in sorted(lines, key=lambda value: value['item_id']):
                 item = items[line['item_id']]
                 balance = _locked_warehouse_balance(warehouse, item)
-                unit_cost = _remove_from_warehouse_balance(balance, line['quantity'])
+                quantity_before = balance.quantity
+                unit_cost = _remove_from_warehouse_balance(balance, line['quantity'], allow_reagent_deficit=bool(mixer_kind))
                 if line['quantity'] * unit_cost >= Decimal('1000000000000000000'):
                     raise ValueError('Стоимость загрузки превышает допустимый размер складского движения.')
                 WarehouseDocumentLine.objects.create(document=document, item=item, quantity=line['quantity'])
                 _create_warehouse_movement(document, warehouse, item, WarehouseMovement.TYPE_ISSUE, -line['quantity'], unit_cost, user)
+                if mixer_kind:
+                    _audit_operation('reagent_loading', 'warehouse_document', document.pk, user, {
+                        'production_target': target, 'mixer_id': mixer.pk, 'warehouse_id': warehouse.pk, 'item_id': item.pk,
+                        'quantity': str(line['quantity']), 'quantity_before': str(quantity_before),
+                        'quantity_after': str(balance.quantity), 'reagent_deficit': balance.reagent_deficit,
+                        'unit_cost': str(unit_cost),
+                    })
         return JsonResponse(_serialize_production_loading(queryset.get(pk=document.pk)), status=201)
     except ValueError as exc:
         return JsonResponse({'detail': str(exc)}, status=400)

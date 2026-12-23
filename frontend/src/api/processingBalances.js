@@ -5,15 +5,8 @@ export function formatBalanceWarnings(warnings) {
   return (warnings || []).map((warning) => t(warning)).join(' ')
 }
 
-export async function submitProcessingMovement(url, token, form, confirmWarnings) {
-  const send = (confirmed) => apiRequest(url, token, {
-    method: 'POST', body: JSON.stringify({ ...form, confirm_balance_warnings: confirmed }),
+export function submitProcessingMovement(url, token, form) {
+  return apiRequest(url, token, {
+    method: 'POST', body: JSON.stringify({ ...form, confirm_balance_warnings: true }),
   })
-  try {
-    return await send(false)
-  } catch (error) {
-    if (!error.balanceWarnings?.length) throw error
-    if (!await confirmWarnings(error.balanceWarnings)) return null
-    return send(true)
-  }
 }

@@ -1,11 +1,13 @@
 import { useRef, useState } from 'react'
 import { DashboardShell } from '../../components/Layout/DashboardShell'
 import { Modal } from '../../components/Modal/Modal'
-import { BalanceWarningModal } from '../../components/Modal/BalanceWarningModal'
 import { oilFinishingForms } from '../../constants/oilFinishing'
 import { emptyOilFinishingForm } from '../../constants/forms'
 import { useOilFinishing } from '../../hooks/useOilFinishing'
 import { formatNumber, t } from '../../i18n/core'
+import { createIdempotencyKey } from './processingFormat'
+import { reconcileProcessingSelections, resolveAvailableId } from './processingSelection'
+import { ProcessingMovementSuccess } from './ProcessingPages'
 import './OilFinishingPage.css'
 
 function volume(value) {
@@ -21,28 +23,35 @@ export function OilFinishingPage({ onLogout, step, token, user }) {
   const [chooseProduct, setChooseProduct] = useState(false)
   const pending = useRef(false)
   const requestKey = useRef(null)
-  const { sources, destinations, filterName, lineProduct, error, submit, balanceConfirmation } = useOilFinishing(token, step)
+  const { sources, destinations, filterName, lineProduct, error, submit } = useOilFinishing(token, step)
   const canCreate = user?.is_admin || user?.access?.[step]?.includes('create')
-  const availableSources = sources.filter((item) => item.is_active)
-  const source = availableSources.find((item) => String(item.id) === form.source_id)
+  const availableSources = sources.filter((item) => item.is_active && (!lineProduct || !item.oil_product || item.oil_product === lineProduct))
+  const sourceId = fromExpander ? '' : resolveAvailableId(form.source_id, availableSources)
+  const source = availableSources.find((item) => String(item.id) === sourceId)
   const outputProduct = fromExpander ? 'diesel' : source?.oil_product
+  const compatibleProduct = outputProduct || lineProduct
   const availableDestinations = destinations.filter((item) => item.is_active && (
-    !outputProduct || !item.oil_product || outputProduct === item.oil_product
+    !compatibleProduct || !item.oil_product || compatibleProduct === item.oil_product
   ))
+  const nextForm = reconcileProcessingSelections(form, {
+    source_id: fromExpander ? [] : availableSources, destination_id: availableDestinations,
+  })
+  if (nextForm !== form) {
+    setForm(nextForm)
+    if (chooseProduct) setChooseProduct(false)
+  }
   const destination = availableDestinations.find((item) => String(item.id) === form.destination_id)
   const amount = Number(form.volume_liters)
-  const exceedsSource = source && amount > Number(source.current_volume_liters)
-  const exceedsDestination = destination && amount > Number(destination.free_volume_liters)
-  const otherProductOnLine = source?.oil_product && lineProduct && source.oil_product !== lineProduct
-  const canSubmit = (fromExpander || source) && destination && Number.isFinite(amount) && amount > 0 && !otherProductOnLine && (!viaFilter || filterName)
+  const canSubmit = (fromExpander || source) && destination && Number.isFinite(amount) && amount > 0 && (!viaFilter || filterName)
   const sourceVolume = Number(source?.current_volume_liters)
   const remaining = viaFilter ? 0 : sourceVolume - amount
   const finishingOutlet = viaFilter || fromExpander
+  const canChooseProduct = (product) => (!lineProduct || lineProduct === product) && (!destination?.oil_product || destination.oil_product === product)
 
   function updateForm(field, value) {
     requestKey.current = null
     setSuccess(null)
-    setForm((current) => ({ ...current, [field]: value, ...(field === 'source_id' ? { destination_id: '' } : {}) }))
+    setForm((current) => ({ ...current, [field]: value }))
   }
 
   async function handleSubmit(event) {
@@ -60,12 +69,12 @@ export function OilFinishingPage({ onLogout, step, token, user }) {
     setChooseProduct(false)
     pending.current = true
     setIsSubmitting(true)
-    requestKey.current ||= globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`
     try {
       const { source_id: sourceId, ...details } = form
-      const result = await submit({
-        ...details, ...(fromExpander ? {} : { source_id: sourceId, oil_product: product }), idempotency_key: requestKey.current,
-      })
+      const payload = { ...details, ...(fromExpander ? {} : { source_id: sourceId, oil_product: product }) }
+      const signature = JSON.stringify(payload)
+      if (requestKey.current?.signature !== signature) requestKey.current = { signature, key: createIdempotencyKey() }
+      const result = await submit({ ...payload, idempotency_key: requestKey.current.key })
       if (result) {
         setSuccess(result)
         setForm(emptyOilFinishingForm)
@@ -76,11 +85,6 @@ export function OilFinishingPage({ onLogout, step, token, user }) {
       setIsSubmitting(false)
     }
   }
-
-  const successCard = success && <article className="access-card movement-success-card" role="status">
-    <h3>{t('Движение выполнено')}: {success.movement_number}</h3>
-    <span>{t(success.source)} → {t(success.destination)} · {t(success.product_name)} · {volume(success.volume_liters)}</span>
-  </article>
 
   return <DashboardShell title={t(config.title)} onLogout={onLogout} user={user}>
     <section className="page-title access-page-title">
@@ -113,9 +117,6 @@ export function OilFinishingPage({ onLogout, step, token, user }) {
               required min="0.001" step="0.001" type="number"
               value={form.volume_liters} onChange={(event) => updateForm('volume_liters', event.target.value)}
             />
-            {exceedsSource && <p className="access-error">{t('В источнике недостаточно продукта.')}</p>}
-            {exceedsDestination && <p className="access-error">{t('Объём превышает свободную вместимость получателя.')}</p>}
-            {otherProductOnLine && <p className="access-error">{t('Общая линия занята другим продуктом. Сначала полностью освободите линию.')}</p>}
             {!fromExpander && !availableSources.length && <p className="empty-state">{t('Нет активных источников.')}</p>}
             {!availableDestinations.length && <p className="empty-state">{t('Нет подходящих активных получателей.')}</p>}
             <div className="form-actions"><button disabled={!canSubmit} type="submit">{isSubmitting ? t('Выполняется...') : t('Подтвердить движение')}</button></div>
@@ -129,17 +130,15 @@ export function OilFinishingPage({ onLogout, step, token, user }) {
           {!fromExpander && <p>{t('Останется в источнике')}: {canSubmit ? volume(remaining) : '—'}</p>}
           <p>{t('Будет у получателя')}: {destination && canSubmit ? volume(Number(destination.current_volume_liters) + amount) : '—'}</p>
         </article>
-        {finishingOutlet && successCard}
       </aside>
     </section>}
-    {!finishingOutlet && success && <section className="access-grid">{successCard}</section>}
+    <ProcessingMovementSuccess movement={success} onClose={() => setSuccess(null)} user={user} />
     {chooseProduct && <Modal title={t('Выберите продукт исходного миксера.')} onClose={() => setChooseProduct(false)}>
       <p>{t('В учёте миксер пуст. Укажите, какой продукт фактически переливаете.')}</p>
       <div className="form-actions">
-        <button type="button" onClick={() => submitMovement('diesel')}>{t('Солярка')}</button>
-        <button type="button" onClick={() => submitMovement('spindle')}>{t('Веретенка')}</button>
+        <button type="button" disabled={!canChooseProduct('diesel')} onClick={() => submitMovement('diesel')}>{t('Солярка')}</button>
+        <button type="button" disabled={!canChooseProduct('spindle')} onClick={() => submitMovement('spindle')}>{t('Веретенка')}</button>
       </div>
     </Modal>}
-    <BalanceWarningModal confirmation={balanceConfirmation} />
   </DashboardShell>
 }

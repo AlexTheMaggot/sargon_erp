@@ -73,6 +73,7 @@ export const navItems = [
     moduleCode: 'access',
     children: [
       { path: '/access/users', label: 'Пользователи', moduleCode: 'access' },
+      { path: '/access/login-journal', label: 'Журнал входов', adminOnly: true },
       { path: '/access/groups', label: 'Группы', moduleCode: 'access' },
       { path: '/access/modules', label: 'Модули', moduleCode: 'access' },
       { path: '/access/permissions', label: 'Разрешения', moduleCode: 'access' },

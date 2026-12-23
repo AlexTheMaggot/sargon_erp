@@ -1,0 +1,41 @@
+.modal-card.recycling-success-modal {
+  width: min(100%, 430px);
+}
+
+.recycling-success-body {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  text-align: center;
+}
+
+.recycling-success-check {
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  background: #e1f5e9;
+  color: #047857;
+}
+
+.recycling-success-check svg {
+  width: 44px;
+  height: 44px;
+}
+
+.recycling-success-details {
+  display: grid;
+  gap: 6px;
+  max-width: 100%;
+  color: #315344;
+  overflow-wrap: anywhere;
+}
+
+.recycling-success-details strong {
+  color: #064e3b;
+}
+
+.recycling-success-body > button {
+  width: 100%;
+}

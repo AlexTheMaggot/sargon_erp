@@ -40,17 +40,17 @@ ACL_CHECK = '''
         WHERE nspname NOT LIKE 'pg\\_%%' AND nspname <> 'information_schema'
           AND relation.relkind IN ('r', 'p', 'v', 'm', 'f')
           AND (
-              has_table_privilege(relation.oid, 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-              OR has_any_column_privilege(relation.oid, 'INSERT,UPDATE,REFERENCES')
-              OR (has_any_column_privilege(relation.oid, 'SELECT') AND NOT (
-                  relation.relkind = 'v' AND nspname || '.' || relname = ANY(%s)
+              has_table_privilege(%(role)s, relation.oid, 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+              OR has_any_column_privilege(%(role)s, relation.oid, 'INSERT,UPDATE,REFERENCES')
+              OR (has_any_column_privilege(%(role)s, relation.oid, 'SELECT') AND NOT (
+                  relation.relkind = 'v' AND nspname || '.' || relname = ANY(%(views)s)
               ))
           )
     ) AND NOT EXISTS (
         SELECT FROM pg_namespace WHERE nspname NOT LIKE 'pg\\_%%' AND nspname <> 'information_schema'
-          AND has_schema_privilege(oid, 'CREATE')
+          AND has_schema_privilege(%(role)s, oid, 'CREATE')
     ) AND NOT EXISTS (
-        SELECT FROM pg_class WHERE CASE WHEN relkind = 'S' THEN has_sequence_privilege(oid, 'USAGE,SELECT,UPDATE') ELSE false END
+        SELECT FROM pg_class WHERE CASE WHEN relkind = 'S' THEN has_sequence_privilege(%(role)s, oid, 'USAGE,SELECT,UPDATE') ELSE false END
     )
 '''
 
@@ -155,7 +155,7 @@ def read_records(profile, datasets, arguments):
                 cursor.execute(ROLE_CHECK, {'role': ROLES[profile]})
                 if cursor.fetchone() != (True,):
                     raise ToolError('Подключение не прошло проверку роли PostgreSQL для чтения.')
-                cursor.execute(ACL_CHECK, (allowed_views,))
+                cursor.execute(ACL_CHECK, {'role': ROLES[profile], 'views': allowed_views})
                 if cursor.fetchone() != (True,):
                     raise ToolError('Роль PostgreSQL имеет права за пределами разрешённых представлений.')
                 cursor.execute(query, params)

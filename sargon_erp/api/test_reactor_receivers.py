@@ -1,14 +1,16 @@
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+from importlib import import_module
 from threading import Barrier
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
-from django.db import close_old_connections
+from django.apps import apps
+from django.db import close_old_connections, connection
 from django.test import Client, TestCase, TransactionTestCase
 
 from .auth import create_access_token
-from .models import AccessGroup, ContainerMeasurement, GroupModuleAccess, MaterialMovement, Module, Permission, ProductionContainer, RawMaterialReceipt, ReceiverRun, UserProfile
+from .models import AccessGroup, ContainerMeasurement, GroupModuleAccess, KnowledgeArticle, MaterialMovement, Module, Permission, ProductionContainer, RawMaterialReceipt, ReceiverRun, UserProfile
 
 
 RECEIVERS = '/api/processing/receiver-runs/'
@@ -49,17 +51,18 @@ class ReactorFixture:
         self.assertEqual(result.status_code, 201, result.content)
         return result.json()['id']
 
-    def receiver(self, number, loading_id, reactor=None, run_id=None, **extra):
+    def receiver(self, number, loading_id=None, reactor=None, run_id=None, **extra):
         return self.post(RECEIVERS, {
-            'reactor_id': (reactor or self.reactor).pk, 'number': number, 'loading_id': loading_id,
+            'reactor_id': (reactor or self.reactor).pk, 'number': number,
+            **({'loading_id': loading_id} if loading_id is not None else {}),
             'action': 'close' if run_id else 'open', 'run_id': run_id, **extra,
         })
 
-    def open_and_close(self, number, loading):
-        opened = self.receiver(number, loading)
+    def open_and_close(self, number, loading=None, reactor=None):
+        opened = self.receiver(number, loading, reactor)
         self.assertEqual(opened.status_code, 201, opened.content)
         run_id = opened.json()['id']
-        closed = self.receiver(number, loading, run_id=run_id)
+        closed = self.receiver(number, loading, reactor, run_id=run_id)
         self.assertEqual(closed.status_code, 200, closed.content)
         return run_id
 
@@ -89,51 +92,85 @@ class ReactorReceiverTests(ReactorFixture, TestCase):
         self.diesel.refresh_from_db()
         self.assertEqual(self.diesel.current_volume_liters, 250)
 
-    def test_strict_sequence_repeats_spindle_and_each_receiver_needs_full_drain(self):
-        self.assertIsNone(self.state()['next_receiver'])
+    def test_sequence_starts_without_loading_and_each_receiver_needs_full_drain(self):
+        self.assertEqual(self.state()['next_receivers'], [1])
         self.assertEqual(len(self.state()['receivers']), 4)
-        loading = self.load()
-        self.assertEqual(self.state()['next_receiver'], 1)
-        self.assertEqual(self.receiver(2, loading).status_code, 409)
+        for number in (2, 3, 4):
+            self.assertEqual(self.receiver(number).status_code, 409)
 
-        first_run = self.receiver(1, loading)
+        first_run = self.receiver(1, last_run_id=None)
         self.assertEqual(first_run.status_code, 201)
         first_run_id = first_run.json()['id']
-        self.assertEqual(self.receiver(2, loading).status_code, 409)
+        self.assertIsNone(ReceiverRun.objects.get(pk=first_run_id).loading_id)
+        self.assertEqual(self.state()['next_receivers'], [])
+        self.assertEqual(self.receiver(2).status_code, 409)
         self.assertEqual(self.drain(1, first_run_id).status_code, 409)
-        closed = self.receiver(1, loading, run_id=first_run_id)
+        closed = self.receiver(1, run_id=first_run_id)
         self.assertEqual(closed.status_code, 200)
         self.assertLessEqual(closed.json()['opened_at'], closed.json()['closed_at'])
         self.assertEqual(closed.json()['closed_by'], self.admin.username)
+        self.assertEqual(self.state()['next_receivers'], [2])
+        self.assertEqual(self.receiver(3).status_code, 409)
 
-        second_run = self.receiver(2, loading)
+        second_run = self.receiver(2, last_run_id=first_run_id)
         self.assertEqual(second_run.status_code, 201)
         self.assertEqual(self.drain(1, first_run_id).status_code, 201)
-        self.assertEqual(self.receiver(2, loading, run_id=second_run.json()['id']).status_code, 200)
-        self.open_and_close(3, loading)
-        self.open_and_close(4, loading)
-        self.assertEqual(self.state()['next_receiver'], 2)
-        self.assertEqual(self.receiver(1, loading).status_code, 409)
-        self.assertEqual(self.receiver(2, loading).status_code, 409)
+        self.assertEqual(self.receiver(2, run_id=second_run.json()['id']).status_code, 200)
+        self.assertEqual(self.state()['next_receivers'], [1, 3])
+        self.assertEqual(self.receiver(4).status_code, 409)
+        self.open_and_close(3)
+        self.assertEqual(self.state()['next_receivers'], [1, 4])
+        self.assertEqual(self.receiver(2).status_code, 409)
+        self.open_and_close(4)
+        self.assertEqual(self.state()['next_receivers'], [1])
+        self.assertEqual(self.receiver(2).status_code, 409)
         self.assertEqual(self.drain(2, second_run.json()['id']).status_code, 201)
-        self.assertEqual(self.receiver(2, loading).status_code, 201)
+        self.assertEqual(self.state()['next_receivers'], [1, 2])
+        self.assertEqual(self.receiver(3).status_code, 409)
+        self.assertEqual(self.receiver(2).status_code, 201)
 
-    def test_load_during_open_receiver_resets_next_only_in_its_reactor(self):
+    def test_loading_does_not_change_sequence_even_during_open_receiver(self):
+        self.assertEqual(self.receiver(1, reactor=self.second).status_code, 201)
+        first_run = self.receiver(1).json()['id']
         loading = self.load()
-        other_loading = self.load(self.second)
-        self.assertEqual(self.receiver(1, other_loading, self.second).status_code, 201)
-        first_run = self.open_and_close(1, loading)
+        self.assertEqual(self.state()['open_receiver'], 1)
+        self.assertEqual(self.state()['next_receivers'], [])
+        self.assertEqual(self.receiver(1, run_id=first_run).status_code, 200)
+        self.assertEqual(self.state()['next_receivers'], [2])
         self.assertEqual(self.drain(1, first_run).status_code, 201)
-        second_run = self.receiver(2, loading).json()['id']
+        second_run = self.receiver(2).json()['id']
         reloaded = self.load()
         self.assertEqual(self.state()['open_receiver'], 2)
-        self.assertEqual(self.state()['next_receiver'], 1)
-        self.assertEqual(self.receiver(1, reloaded).status_code, 409)
-        self.assertEqual(self.receiver(2, loading, run_id=second_run).status_code, 200)
-        self.assertEqual(self.receiver(3, reloaded).status_code, 409)
-        self.assertEqual(self.receiver(1, loading).status_code, 409)
-        self.assertEqual(self.receiver(1, reloaded).status_code, 201)
+        self.assertEqual(self.state()['next_receivers'], [])
+        self.assertEqual(self.receiver(1).status_code, 409)
+        self.assertEqual(self.receiver(2, run_id=second_run).status_code, 200)
+        self.assertEqual(self.state()['next_receivers'], [1, 3])
+        self.load()
+        self.assertEqual(self.state()['next_receivers'], [1, 3])
+        self.assertEqual(self.receiver(3, last_run_id=first_run).status_code, 409)
+        self.assertEqual(self.receiver(3, loading, last_run_id=second_run).status_code, 201)
+        for movement_id in (loading, reloaded):
+            self.assertEqual(self.post(f'/api/processing/movements/{movement_id}/compensate/', {'reason': 'Проверка'}).status_code, 400)
         self.assertEqual(self.state(self.second)['open_receiver'], 1)
+
+    def test_first_receiver_can_be_selected_after_each_spindle_receiver(self):
+        for number in (2, 3, 4):
+            with self.subTest(number=number):
+                reactor = self.make_equipment('processing_workshop', 993 + number)
+                first_run = self.open_and_close(1, reactor=reactor)
+                for current in range(2, number + 1):
+                    self.open_and_close(current, reactor=reactor)
+                next_number = 2 if number == 4 else number + 1
+                self.assertNotIn(1, self.state(reactor)['next_receivers'])
+                self.assertEqual(self.receiver(1, reactor=reactor).status_code, 409)
+                self.assertEqual(self.drain(1, first_run).status_code, 201)
+                expected = [1] if number == 4 else [1, next_number]
+                self.assertEqual(self.state(reactor)['next_receivers'], expected)
+                self.open_and_close(1, reactor=reactor)
+                self.assertEqual(self.state(reactor)['next_receivers'], [])
+                second_run = self.state(reactor)['receivers'][1]['run']['id']
+                self.assertEqual(self.drain(2, second_run).status_code, 201)
+                self.assertEqual(self.state(reactor)['next_receivers'], [2])
 
     def test_discharge_has_one_destination_and_can_be_retried_without_double_credit(self):
         loading = self.load()
@@ -294,6 +331,25 @@ class ReactorReceiverTests(ReactorFixture, TestCase):
         access.permissions.add(Permission.objects.get(code='create'))
         self.assertEqual(self.post(DIESEL, payload, headers).status_code, 201)
 
+    def test_unused_loading_can_still_be_cancelled_independently(self):
+        run_id = self.open_and_close(1)
+        self.assertEqual(self.drain(1, run_id).status_code, 201)
+        loading = self.load()
+        response = self.post(f'/api/processing/movements/{loading}/compensate/', {'reason': 'Ошибочная загрузка'})
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(self.state()['next_receivers'], [2])
+        self.assertEqual(self.receiver(2).status_code, 201)
+
+    def test_existing_loading_link_is_preserved_without_resetting_sequence(self):
+        loading = self.load()
+        first_run = self.open_and_close(1)
+        ReceiverRun.objects.filter(pk=first_run).update(loading_id=loading)
+        self.load()
+        self.assertEqual(self.state()['next_receivers'], [2])
+        second_run = self.receiver(2).json()['id']
+        self.assertEqual(ReceiverRun.objects.get(pk=first_run).loading_id, loading)
+        self.assertIsNone(ReceiverRun.objects.get(pk=second_run).loading_id)
+
     def test_drain_cancellation_releases_slot_without_inventing_balance(self):
         loading = self.load()
         run_id = self.open_and_close(1, loading)
@@ -302,11 +358,32 @@ class ReactorReceiverTests(ReactorFixture, TestCase):
         self.assertEqual(response.status_code, 201, response.content)
         self.assertEqual(self.state()['receivers'][0]['run']['status'], 'waiting')
         self.assertEqual(self.drain(1, run_id).status_code, 201)
-        reloaded = self.load()
-        self.assertEqual(self.receiver(1, reloaded).status_code, 201)
+        self.open_and_close(2)
+        self.assertEqual(self.receiver(1).status_code, 201)
         current = MaterialMovement.objects.get(receiver_run_id=run_id, is_compensated=False)
         response = self.post(f'/api/processing/movements/{current.pk}/compensate/', {'reason': 'Поздняя отмена'})
         self.assertEqual(response.status_code, 400)
+
+
+class ReceiverGuideTests(TestCase):
+    def test_seeded_guide_is_updated_but_custom_content_is_preserved(self):
+        migration = import_module('api.migrations.0075_independent_receiver_sequence')
+        guide = KnowledgeArticle.objects.get(content__contains=migration.NEW_SEQUENCE)
+        updated_content = guide.content
+        old_content = updated_content.replace(migration.NEW_SEQUENCE, migration.OLD_SEQUENCE)
+        guide.content = old_content
+        guide.save(update_fields=['content'])
+        with connection.schema_editor() as schema_editor:
+            migration.refresh_receiver_guide(apps, schema_editor)
+            migration.refresh_receiver_guide(apps, schema_editor)
+        guide.refresh_from_db()
+        self.assertEqual(guide.content, updated_content)
+        guide.content = old_content + '\n\nПользовательские указания.'
+        guide.save(update_fields=['content'])
+        with connection.schema_editor() as schema_editor:
+            migration.refresh_receiver_guide(apps, schema_editor)
+        guide.refresh_from_db()
+        self.assertEqual(guide.content, old_content + '\n\nПользовательские указания.')
 
 
 class ConcurrentReceiverTests(ReactorFixture, TransactionTestCase):
@@ -349,3 +426,23 @@ class ConcurrentReceiverTests(ReactorFixture, TransactionTestCase):
             outcomes = [executor.submit(send), executor.submit(send)]
             self.assertEqual(sorted(result.result() for result in outcomes), [200, 201])
         self.assertEqual(ReceiverRun.objects.count(), 1)
+
+    def test_concurrent_alternative_openings_allow_only_one(self):
+        first_run = self.open_and_close(1)
+        self.assertEqual(self.drain(1, first_run).status_code, 201)
+        latest_run = self.open_and_close(2)
+        barrier = Barrier(2)
+
+        def send(number):
+            close_old_connections()
+            try:
+                barrier.wait(timeout=10)
+                return self.post(RECEIVERS, {'reactor_id': self.reactor.pk, 'number': number, 'action': 'open',
+                                             'last_run_id': latest_run}, client=Client()).status_code
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            outcomes = [executor.submit(send, number) for number in (1, 3)]
+            self.assertEqual(sorted(result.result() for result in outcomes), [201, 409])
+        self.assertEqual(ReceiverRun.objects.filter(reactor=self.reactor, closed_at__isnull=True).count(), 1)

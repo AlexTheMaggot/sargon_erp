@@ -15,6 +15,9 @@ from oauth2_provider.models import get_access_token_model, get_application_model
 from oauth2_provider.oauth2_validators import OAuth2Validator
 from oauth2_provider.views import AuthorizationView, RevokeTokenView, TokenView
 
+from api.login_audit import record_login
+from api.models import LoginAuditLog
+
 from .oauth_config import ACCESS_PREFIX, ADMIN_SCOPE, READ_SCOPE, oauth_configuration, profile_for_user
 
 
@@ -163,6 +166,12 @@ class MCPLoginView(LoginView):
     template_name = 'mcp_oauth/login.html'
     authentication_form = MCPLoginForm
     next_page = AUTHORIZE_PATH
+
+    def form_valid(self, form):
+        with transaction.atomic():
+            response = super().form_valid(form)
+            record_login(self.request, form.get_user(), LoginAuditLog.Method.MCP)
+        return response
 
     def dispatch(self, request, *args, **kwargs):
         if not valid_request(request, oauth_configuration()):

@@ -9,6 +9,7 @@ import { AccountLanguageContext } from '../../i18n/AccountLanguageContext'
 import { apiRequest } from '../../api/client'
 import { useLoginOptions } from '../../hooks/useLoginOptions'
 import { AccessGroupsPage, AccessModulesPage, AccessPermissionsPage, AccessUsersPage } from '../../pages/access/AccessPages'
+import { LoginJournalPage } from '../../pages/access/LoginJournalPage'
 import { OverviewPage } from '../../pages/dashboard/OverviewPage'
 import { CitiesPage, SuppliersPage } from '../../pages/directories/DirectoryPages'
 import { LaboratoryAnalysesPage, RawMaterialReceiptsPage } from '../../pages/operations/OperationsPages'
@@ -137,7 +138,7 @@ function LoginPage({ onLogin }) {
             {isLoading ? t('Входим...') : t('Войти')}
           </button>
         </form>
-        <p className="auth-version">v0.2.19</p>
+        <p className="auth-version">v0.3.0</p>
       </section>
     </main>
   )
@@ -217,6 +218,7 @@ function AppRoutes({ onLogin, onLogout, token, user }) {
       <Route path="/directories/suppliers" element={<ProtectedRoute moduleCode="suppliers" token={token} user={user}><SuppliersPage onLogout={onLogout} token={token} user={user} /></ProtectedRoute>} />
       <Route path="/access" element={<ProtectedRoute moduleCode="access" token={token} user={user}><Navigate to="/access/users" replace /></ProtectedRoute>} />
       <Route path="/access/users" element={<ProtectedRoute moduleCode="access" token={token} user={user}><AccessUsersPage onLogout={onLogout} token={token} user={user} /></ProtectedRoute>} />
+      <Route path="/access/login-journal" element={<ProtectedRoute adminOnly token={token} user={user}><LoginJournalPage onLogout={onLogout} token={token} user={user} /></ProtectedRoute>} />
       <Route path="/access/groups" element={<ProtectedRoute moduleCode="access" token={token} user={user}><AccessGroupsPage onLogout={onLogout} token={token} user={user} /></ProtectedRoute>} />
       <Route path="/access/modules" element={<ProtectedRoute moduleCode="access" token={token} user={user}><AccessModulesPage onLogout={onLogout} token={token} user={user} /></ProtectedRoute>} />
       <Route path="/access/permissions" element={<ProtectedRoute moduleCode="access" token={token} user={user}><AccessPermissionsPage onLogout={onLogout} token={token} user={user} /></ProtectedRoute>} />

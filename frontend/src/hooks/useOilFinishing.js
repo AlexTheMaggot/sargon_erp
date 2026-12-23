@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiRequest } from '../api/client'
 import { submitProcessingMovement } from '../api/processingBalances'
-import { useBalanceConfirmation } from './useBalanceConfirmation'
 import { oilContainerApiPath, oilFinishingForms } from '../constants/oilFinishing'
 
 export function useOilFinishing(token, step) {
-  const { confirmWarnings, balanceConfirmation } = useBalanceConfirmation(step)
   const [sources, setSources] = useState([])
   const [destinations, setDestinations] = useState([])
   const [lineStatus, setLineStatus] = useState({ filterName: '', lineProduct: '' })
@@ -42,7 +40,7 @@ export function useOilFinishing(token, step) {
 
   async function submit(form) {
     try {
-      const result = await submitProcessingMovement(url, token, form, confirmWarnings)
+      const result = await submitProcessingMovement(url, token, form)
       await reload()
       return result
     } catch (submitError) {
@@ -52,5 +50,5 @@ export function useOilFinishing(token, step) {
       return null
     }
   }
-  return { sources, destinations, ...lineStatus, error, submit, balanceConfirmation }
+  return { sources, destinations, ...lineStatus, error, submit }
 }

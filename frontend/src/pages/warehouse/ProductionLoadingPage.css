@@ -7,6 +7,10 @@
   padding: 0;
 }
 
+.production-loading-fields .reagent-mixer-options label {
+  font-weight: 400;
+}
+
 .production-loading-line {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(130px, 1fr) auto;

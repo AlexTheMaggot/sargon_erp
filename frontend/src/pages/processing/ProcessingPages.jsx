@@ -5,13 +5,14 @@ import { useState } from 'react'
 import { DashboardShell } from '../../components/Layout/DashboardShell'
 import { ListControls } from '../../components/ListControls/ListControls'
 import { DeleteConfirmModal, Modal } from '../../components/Modal/Modal'
-import { BalanceWarningModal } from '../../components/Modal/BalanceWarningModal'
+import { RecyclingSuccessModal } from '../../components/Production/RecyclingSuccessModal'
 import { useListControls } from '../../hooks/useListControls'
 import { useProcessingCrud } from '../../hooks/useProcessingCrud'
 import { oilContainerConfig, oilFinishingForms } from '../../constants/oilFinishing'
 import { oilManufacturingMovements } from '../../constants/oilManufacturing'
 import { workshopTankTransfers } from '../../constants/workshopTankTransfers'
 import { createIdempotencyKey, formatDateTime, formatReceiver, formatVolume } from './processingFormat'
+import { reconcileProcessingSelections } from './processingSelection'
 import { formatBalanceWarnings } from '../../api/processingBalances'
 
 const emptyContainerForm = {
@@ -269,8 +270,19 @@ export function NigrolTanksPage(props) {
   return <ContainerPage {...props} kind="nigrol_tank" />
 }
 
+export function ProcessingMovementSuccess({ movement, onClose, user }) {
+  if (!movement) return null
+  return <RecyclingSuccessModal title={t('Движение выполнено')} user={user} onClose={onClose}>
+    <strong>{movement.movement_number}</strong>
+    <span>{t(movement.source)} → {t(movement.destination)}</span>
+    {movement.product_name && <span>{t(movement.product_name)}</span>}
+    <strong>{formatVolume(movement.volume_liters)}</strong>
+    <small>{formatDateTime(movement.moved_at)}</small>
+  </RecyclingSuccessModal>
+}
+
 export function BoilerLoadingPage({ onLogout, token, user }) {
-  const { boilers, createTankToBoilerMovement, error, receivingTanks, balanceConfirmation } = useProcessingCrud(token, { containerKinds: ['receiving_tank', 'preheating_boiler'] })
+  const { boilers, createTankToBoilerMovement, error, receivingTanks, referenceLoaded } = useProcessingCrud(token, { containerKinds: ['receiving_tank', 'preheating_boiler'] })
   const [form, setForm] = useState(() => ({
     source_tank_id: '',
     destination_boiler_id: '',
@@ -281,17 +293,16 @@ export function BoilerLoadingPage({ onLogout, token, user }) {
   const [createdMovement, setCreatedMovement] = useState(null)
   const availableTanks = receivingTanks.filter((tank) => tank.is_active)
   const availableBoilers = boilers.filter((boiler) => boiler.is_active)
+  const nextForm = referenceLoaded ? reconcileProcessingSelections(form, {
+    source_tank_id: availableTanks, destination_boiler_id: availableBoilers,
+  }) : form
+  if (nextForm !== form) setForm(nextForm)
   const selectedTank = receivingTanks.find((tank) => String(tank.id) === String(form.source_tank_id))
   const selectedBoiler = boilers.find((boiler) => String(boiler.id) === String(form.destination_boiler_id))
   const volume = Number(form.volume_liters)
   const sourceVolume = Number(selectedTank?.current_volume_liters || 0)
   const destinationVolume = Number(selectedBoiler?.current_volume_liters || 0)
-  const destinationFreeVolume = selectedBoiler?.free_volume_liters === undefined
-    ? null
-    : Number(selectedBoiler.free_volume_liters)
   const hasPositiveVolume = Number.isFinite(volume) && volume > 0
-  const exceedsSource = hasPositiveVolume && volume > sourceVolume
-  const exceedsDestination = hasPositiveVolume && destinationFreeVolume !== null && volume > destinationFreeVolume
   const canSubmit = Boolean(selectedTank?.is_active && selectedBoiler?.is_active && hasPositiveVolume && !isSubmitting)
 
   async function handleSubmit(event) {
@@ -302,7 +313,9 @@ export function BoilerLoadingPage({ onLogout, token, user }) {
 
     setIsSubmitting(true)
     setCreatedMovement(null)
-    const movement = await createTankToBoilerMovement(form)
+    const request = { ...form, idempotency_key: form.idempotency_key || createIdempotencyKey() }
+    if (!form.idempotency_key) setForm(request)
+    const movement = await createTankToBoilerMovement(request)
     setIsSubmitting(false)
     if (movement?.id) {
       setCreatedMovement(movement)
@@ -369,8 +382,6 @@ export function BoilerLoadingPage({ onLogout, token, user }) {
               onChange={(event) => setForm({ ...form, volume_liters: event.target.value })}
             />
 
-            {exceedsSource && <p className="access-error">{t('Указанный объём превышает остаток выбранного приёмного бака.')}</p>}
-            {exceedsDestination && <p className="access-error">{t('Указанный объём превышает свободное место выбранного котла.')}</p>}
             {!availableTanks.length && <p className="empty-state">{t('Нет активных приёмных баков.')}</p>}
             {!availableBoilers.length && <p className="empty-state">{t('Нет активных котлов, доступных для загрузки.')}</p>}
 
@@ -414,24 +425,15 @@ export function BoilerLoadingPage({ onLogout, token, user }) {
             </div>
           </article>
 
-          {createdMovement && (
-            <article className="access-card movement-success-card">
-              <p className="auth-eyebrow">{t('Движение выполнено')}</p>
-              <h3>{createdMovement.movement_number}</h3>
-              <span>{t(createdMovement.source)} → {t(createdMovement.destination)}</span>
-              <strong>{formatVolume(createdMovement.volume_liters)}</strong>
-              <small>{formatDateTime(createdMovement.moved_at)}</small>
-            </article>
-          )}
         </aside>
       </section>
-      <BalanceWarningModal confirmation={balanceConfirmation} />
+      <ProcessingMovementSuccess movement={createdMovement} onClose={() => setCreatedMovement(null)} user={user} />
     </DashboardShell>
   )
 }
 
 export function WorkshopLoadingPage({ onLogout, token, user }) {
-  const { boilers, processingWorkshops, createWorkshopLoading, error, balanceConfirmation } = useProcessingCrud(token, { containerKinds: ['preheating_boiler', 'processing_workshop'] })
+  const { boilers, processingWorkshops, createWorkshopLoading, error, referenceLoaded } = useProcessingCrud(token, { containerKinds: ['preheating_boiler', 'processing_workshop'] })
   const [form, setForm] = useState(() => ({
     source_boiler_id: '',
     destination_workshop_id: '',
@@ -443,14 +445,15 @@ export function WorkshopLoadingPage({ onLogout, token, user }) {
   const canCreate = Boolean(user?.is_admin || user?.access?.['workshop-loading']?.includes('create'))
   const availableBoilers = boilers.filter((boiler) => boiler.is_active)
   const availableWorkshops = processingWorkshops.filter((workshop) => workshop.is_active && workshop.can_receive)
+  const nextForm = referenceLoaded ? reconcileProcessingSelections(form, {
+    source_boiler_id: availableBoilers, destination_workshop_id: availableWorkshops,
+  }) : form
+  if (nextForm !== form) setForm(nextForm)
   const selectedBoiler = boilers.find((boiler) => String(boiler.id) === String(form.source_boiler_id))
   const selectedWorkshop = processingWorkshops.find((workshop) => String(workshop.id) === String(form.destination_workshop_id))
   const volume = Number(form.volume_liters)
   const sourceVolume = Number(selectedBoiler?.current_volume_liters || 0)
-  const destinationCapacity = Number(selectedWorkshop?.capacity_liters)
   const hasPositiveVolume = Number.isFinite(volume) && volume > 0
-  const exceedsSource = hasPositiveVolume && volume > sourceVolume
-  const exceedsDestination = hasPositiveVolume && volume > destinationCapacity
   const canSubmit = Boolean(canCreate && selectedBoiler?.is_active && selectedWorkshop?.can_receive && hasPositiveVolume && !isSubmitting)
 
   async function handleSubmit(event) {
@@ -461,7 +464,9 @@ export function WorkshopLoadingPage({ onLogout, token, user }) {
 
     setIsSubmitting(true)
     setCreatedMovement(null)
-    const movement = await createWorkshopLoading(form)
+    const request = { ...form, idempotency_key: form.idempotency_key || createIdempotencyKey() }
+    if (!form.idempotency_key) setForm(request)
+    const movement = await createWorkshopLoading(request)
     setIsSubmitting(false)
     if (movement?.id) {
       setCreatedMovement(movement)
@@ -478,7 +483,7 @@ export function WorkshopLoadingPage({ onLogout, token, user }) {
       <ProcessingPageHeader
         showEyebrow={false}
         title={t('Загрузка реактора переработки')}
-        description={t('Загрузите масло из котла. После загрузки первым открывается ресивер №1.')}
+        description={t('Загрузите масло из котла. Загрузка не меняет очередь ресиверов.')}
       />
 
       {error && <p className="access-error">{t(error)}</p>}
@@ -528,8 +533,6 @@ export function WorkshopLoadingPage({ onLogout, token, user }) {
               onChange={(event) => setForm({ ...form, volume_liters: event.target.value })}
             />
 
-            {exceedsSource && <p className="access-error">{t('Указанный объём превышает остаток выбранного котла.')}</p>}
-            {exceedsDestination && <p className="access-error">{t('Объём движения превышает вместимость реактора.')}</p>}
             {!availableBoilers.length && <p className="empty-state">{t('Нет активных котлов.')}</p>}
             {!availableWorkshops.length && <p className="empty-state">{t('Нет активных реакторов переработки.')}</p>}
 
@@ -573,24 +576,15 @@ export function WorkshopLoadingPage({ onLogout, token, user }) {
             </div>
           </article>
 
-          {createdMovement && (
-            <article className="access-card movement-success-card">
-              <p className="auth-eyebrow">{t('Движение выполнено')}</p>
-              <h3>{createdMovement.movement_number}</h3>
-              <span>{t(createdMovement.source)} → {t(createdMovement.destination)}</span>
-              <strong>{formatVolume(createdMovement.volume_liters)}</strong>
-              <small>{formatDateTime(createdMovement.moved_at)}</small>
-            </article>
-          )}
         </aside>
       </section>
-      <BalanceWarningModal confirmation={balanceConfirmation} />
+      <ProcessingMovementSuccess movement={createdMovement} onClose={() => setCreatedMovement(null)} user={user} />
     </DashboardShell>
   )
 }
 
 export function WorkshopTankLoadingPage({ config, onLogout, token, user }) {
-  const { createWorkshopTankLoading, error, oilContainers, processingWorkshops, receiverRuns, balanceConfirmation } = useProcessingCrud(token, {
+  const { createWorkshopTankLoading, error, oilContainers, processingWorkshops, receiverRuns, referenceLoaded } = useProcessingCrud(token, {
     containerKinds: config.receiver ? [config.kind] : ['processing_workshop', config.kind],
     receiverOutlet: config.receiver ? config.endpoint : undefined,
   })
@@ -612,16 +606,15 @@ export function WorkshopTankLoadingPage({ config, onLogout, token, user }) {
   const sources = config.receiver ? receiverRuns : processingWorkshops.filter((workshop) => workshop.is_active)
   const sourceName = (source) => config.receiver ? formatReceiver(source) : t(source.name)
   const availableTanks = tanks.filter((tank) => tank.is_active)
+  const nextForm = referenceLoaded ? reconcileProcessingSelections(form, {
+    [sourceField]: sources, destination_tank_id: availableTanks,
+  }) : form
+  if (nextForm !== form) setForm(nextForm)
   const selectedSource = sources.find((item) => String(item.id) === form[sourceField])
   const selectedTank = tanks.find((tank) => String(tank.id) === String(form.destination_tank_id))
   const volume = Number(form.volume_liters)
   const destinationVolume = Number(selectedTank?.current_volume_liters || 0)
-  const destinationFreeVolume = selectedTank?.free_volume_liters === undefined
-    ? null
-    : Number(selectedTank.free_volume_liters)
   const hasPositiveVolume = Number.isFinite(volume) && volume > 0
-  const exceedsSource = !config.receiver && hasPositiveVolume && volume > Number(selectedSource?.capacity_liters)
-  const exceedsDestination = hasPositiveVolume && destinationFreeVolume !== null && volume > destinationFreeVolume
   const canSubmit = Boolean(canCreate && selectedSource && selectedTank?.is_active && hasPositiveVolume && !isSubmitting)
 
   async function handleSubmit(event) {
@@ -632,7 +625,9 @@ export function WorkshopTankLoadingPage({ config, onLogout, token, user }) {
 
     setIsSubmitting(true)
     setCreatedMovement(null)
-    const movement = await createWorkshopTankLoading(config.endpoint, form)
+    const request = { ...form, idempotency_key: form.idempotency_key || createIdempotencyKey() }
+    if (!form.idempotency_key) setForm(request)
+    const movement = await createWorkshopTankLoading(config.endpoint, request)
     setIsSubmitting(false)
     if (movement?.id) {
       setCreatedMovement(movement)
@@ -697,8 +692,6 @@ export function WorkshopTankLoadingPage({ config, onLogout, token, user }) {
               onChange={(event) => setForm({ ...form, volume_liters: event.target.value })}
             />
 
-            {exceedsSource && <p className="access-error">{t('Объём движения превышает вместимость реактора.')}</p>}
-            {exceedsDestination && <p className="access-error">{t('Указанный объём превышает свободное место выбранного бака.')}</p>}
             {!sources.length && <p className="empty-state">{t(config.receiver ? 'Нет закрытых ресиверов, готовых к сливу.' : 'Нет активных реакторов переработки.')}</p>}
             {!availableTanks.length && <p className="empty-state">{t('Нет активных баков, доступных для загрузки.')}</p>}
 
@@ -741,18 +734,9 @@ export function WorkshopTankLoadingPage({ config, onLogout, token, user }) {
             </div>
           </article>
 
-          {createdMovement && (
-            <article className="access-card movement-success-card">
-              <p className="auth-eyebrow">{t('Движение выполнено')}</p>
-              <h3>{createdMovement.movement_number}</h3>
-              <span>{t(createdMovement.source)} → {t(createdMovement.destination)}</span>
-              <strong>{formatVolume(createdMovement.volume_liters)}</strong>
-              <small>{formatDateTime(createdMovement.moved_at)}</small>
-            </article>
-          )}
         </aside>
       </section>
-      <BalanceWarningModal confirmation={balanceConfirmation} />
+      <ProcessingMovementSuccess movement={createdMovement} onClose={() => setCreatedMovement(null)} user={user} />
     </DashboardShell>
   )
 }
@@ -854,6 +838,7 @@ export function ProcessingJournalPage({ onLogout, token, user }) {
                     <>
                       <span>{t(item.object_type)} #{item.object_id || '—'} · {t(item.result)}</span>
                       <span>{formatDateTime(item.created_at)} · {item.user || t('Система')}</span>
+                      {item.action === 'reagent_loading' && item.changes?.reagent_deficit && <span className="access-error">{t('Отрицательный остаток реагента')}</span>}
                     </>
                   )}
                 </div>

@@ -1,6 +1,7 @@
 import asyncio
 import base64
 from contextlib import asynccontextmanager, closing
+from dataclasses import replace
 from datetime import datetime, timezone
 from hashlib import sha256
 import importlib.util
@@ -16,6 +17,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
@@ -116,11 +118,11 @@ class MCPPostgreSQLTests(unittest.IsolatedAsyncioTestCase):
         cls.workspace = Path(cls.enterClassContext(TemporaryDirectory(prefix='shenoll-mcp-pg-', dir='/tmp')))
         cluster = cls.workspace / 'db'
         binaries = Path(binary_directory).resolve()
-        cls.passwords = {role: secrets.token_hex(24) for role in ('fixture_owner', *ROLES.values())}
+        cls.passwords = {role: secrets.token_hex(24) for role in ('fixture_superuser', 'fixture_owner', *ROLES.values())}
         password_file = cls.workspace / 'init-password'
-        password_file.write_text(cls.passwords['fixture_owner'] + '\n')
+        password_file.write_text(cls.passwords['fixture_superuser'] + '\n')
         subprocess.run(
-            [binaries / 'initdb', '-D', cluster, '-U', 'fixture_owner', '--auth=scram-sha-256',
+            [binaries / 'initdb', '-D', cluster, '-U', 'fixture_superuser', '--auth=scram-sha-256',
              '--encoding=UTF8', '--no-locale', f'--pwfile={password_file}'], check=True, capture_output=True,
         )
         password_file.unlink()
@@ -131,11 +133,17 @@ class MCPPostgreSQLTests(unittest.IsolatedAsyncioTestCase):
             check=True, capture_output=True,
         )
         cls.addClassCleanup(subprocess.run, stop_command, check=True, capture_output=True)
-        with closing(cls.connect('fixture_owner')) as connection:
+        with closing(cls.connect('fixture_superuser')) as connection:
             connection.autocommit = True
             with connection.cursor() as cursor:
-                cursor.execute('CREATE DATABASE shenoll_mcp_fixture')
+                for role in ('fixture_owner', *ROLES.values()):
+                    cursor.execute(sql.SQL('CREATE ROLE {} LOGIN NOINHERIT PASSWORD %s').format(sql.Identifier(role)),
+                                   (cls.passwords[role],))
+                cursor.execute('CREATE DATABASE shenoll_mcp_fixture OWNER fixture_owner')
         cls.database = 'shenoll_mcp_fixture'
+        with closing(cls.connect('fixture_superuser')) as connection:
+            with connection, connection.cursor() as cursor:
+                cursor.execute('ALTER SCHEMA public OWNER TO fixture_owner')
         settings.configure(
             SECRET_KEY=secrets.token_hex(32), USE_TZ=True, TIME_ZONE='Asia/Samarkand',
             INSTALLED_APPS=['django.contrib.contenttypes', 'django.contrib.auth', 'django.contrib.admin',
@@ -153,9 +161,6 @@ class MCPPostgreSQLTests(unittest.IsolatedAsyncioTestCase):
             with connection, connection.cursor() as cursor:
                 cursor.execute('REVOKE CREATE, TEMP ON DATABASE shenoll_mcp_fixture FROM PUBLIC')
                 cursor.execute('REVOKE CREATE ON SCHEMA public FROM PUBLIC')
-                for role in ROLES.values():
-                    cursor.execute(sql.SQL('CREATE ROLE {} LOGIN NOINHERIT PASSWORD %s').format(sql.Identifier(role)),
-                                   (cls.passwords[role],))
             with connection, connection.cursor() as cursor:
                 cursor.execute(views_sql())
                 for profile in ROLES:
@@ -192,6 +197,11 @@ class MCPPostgreSQLTests(unittest.IsolatedAsyncioTestCase):
         models.OperationAuditLog.objects.filter(action='synthetic_created').update(
             created_at=datetime(2026, 12, 16, 19, tzinfo=timezone.utc),
         )
+        login = models.LoginAuditLog.objects.create(
+            user_id=user.pk, username=user.username, full_name='Синтетический сотрудник',
+            ip_address='192.0.2.15', browser='Chrome', operating_system='Linux', method='erp',
+        )
+        models.LoginAuditLog.objects.filter(pk=login.pk).update(created_at=datetime(2026, 12, 16, 19, tzinfo=timezone.utc))
         for number in range(3):
             models.SalesProduct.objects.create(name=f'Синтетическое масло {number}', kind='bulk', price='1234.56',
                                                tank_kind='finished_diesel_tank')
@@ -235,6 +245,168 @@ class MCPPostgreSQLTests(unittest.IsolatedAsyncioTestCase):
         model_tables = {model._meta.db_table for model in apps.get_models(include_auto_created=True)}
         self.assertEqual(len(sources), len(DATASETS))
         self.assertEqual(sources, model_tables - EXCLUDED_TABLES)
+
+    def owner_query(self, statement, params=None):
+        with closing(self.connect('fixture_owner')) as owner:
+            with owner, owner.cursor() as cursor:
+                cursor.execute(statement, params)
+                return cursor.fetchall() if cursor.description else None
+
+    def test_deploy_command_refreshes_views_and_skips_when_disabled(self):
+        from django.core.management import call_command
+        from io import StringIO
+
+        original = self.owner_query("SELECT 'shenoll_mcp.sales_products'::regclass::oid")
+        with patch.dict(os.environ, {'SHENOLL_MCP_HTTP_ENABLED': '0'}):
+            call_command('migrate_with_mcp', verbosity=0, stdout=StringIO())
+        self.assertEqual(self.owner_query("SELECT 'shenoll_mcp.sales_products'::regclass::oid"), original)
+        self.owner_query('CREATE VIEW shenoll_mcp.obsolete_product WITH (security_barrier=true) AS SELECT id FROM public.api_salesproduct')
+        self.owner_query('GRANT SELECT ON shenoll_mcp.obsolete_product TO shenoll_mcp_reader, shenoll_mcp_admin_reader')
+        with patch.dict(os.environ, {'SHENOLL_MCP_HTTP_ENABLED': '1'}):
+            call_command('migrate_with_mcp', verbosity=0, stdout=StringIO())
+        self.assertEqual(self.owner_query("SELECT to_regclass('shenoll_mcp.obsolete_product')"), [(None,)])
+        self.assertNotEqual(self.owner_query("SELECT 'shenoll_mcp.sales_products'::regclass::oid"), original)
+        self.assertEqual(self.owner_query("SELECT has_table_privilege('shenoll_mcp_reader','shenoll_mcp.sales_products','SELECT')"), [(True,)])
+
+    def test_deploy_sync_handles_changed_columns_and_new_admin_view(self):
+        from django.db import connection
+        from sargon_erp.mcp_readonly.deploy import migrate_with_mcp
+
+        def alter_products():
+            with connection.cursor() as cursor:
+                cursor.execute('ALTER TABLE public.api_salesproduct ALTER COLUMN name TYPE text')
+                cursor.execute('ALTER TABLE public.api_salesproduct ADD COLUMN sync_test_value integer DEFAULT 7')
+
+        def restore_products():
+            with connection.cursor() as cursor:
+                cursor.execute('ALTER TABLE public.api_salesproduct DROP COLUMN IF EXISTS sync_test_value')
+                cursor.execute('ALTER TABLE public.api_salesproduct ALTER COLUMN name TYPE varchar(120)')
+
+        product = DATASETS['sales_products']
+        try:
+            with patch.dict(DATASETS, {'sales_products': replace(product, columns=product.columns + ' sync_test_value'),
+                                       'sync_test_admin': replace(product, columns='name', admin_only=True)}):
+                self.assertEqual(set(migrate_with_mcp(alter_products)), set(ROLES))
+                with closing(self.connect(ROLES['operational'])) as reader, reader.cursor() as cursor:
+                    cursor.execute('SELECT sync_test_value FROM shenoll_mcp.sales_products LIMIT 1')
+                    self.assertEqual(cursor.fetchone(), (7,))
+                    with self.assertRaises(errors.UndefinedColumn):
+                        cursor.execute('SELECT price FROM shenoll_mcp.sales_products LIMIT 0')
+                with closing(self.connect(ROLES['admin'])) as reader, reader.cursor() as cursor:
+                    cursor.execute('SELECT name FROM shenoll_mcp_admin.sync_test_admin LIMIT 1')
+                    self.assertTrue(cursor.fetchone()[0].startswith('Синтетическое масло'))
+                self.assertEqual(self.owner_query("SELECT has_table_privilege('shenoll_mcp_reader','shenoll_mcp_admin.sync_test_admin','SELECT')"), [(False,)])
+        finally:
+            migrate_with_mcp(restore_products)
+        self.assertEqual(self.owner_query("SELECT to_regclass('shenoll_mcp_admin.sync_test_admin')"), [(None,)])
+
+    def test_deploy_command_applies_real_pending_schema_migration(self):
+        from django.core.management import call_command
+        from django.db import connection
+        from django.db.migrations.executor import MigrationExecutor
+        from django.test import override_settings
+        from io import StringIO
+        import api.migrations
+        from sargon_erp.mcp_readonly.deploy import migrate_with_mcp
+
+        previous, = MigrationExecutor(connection).loader.graph.leaf_nodes('api')
+        migration_name = '9999_mcp_sync_fixture'
+        with TemporaryDirectory(prefix='mcp-migration-') as directory:
+            package = Path(directory) / 'mcp_deploy_fixture_migrations'
+            shutil.copytree(Path(api.migrations.__file__).parent, package, ignore=shutil.ignore_patterns('__pycache__'))
+            migration_file = package / f'{migration_name}.py'
+            migration_file.write_text(f'''from django.db import migrations
+
+class Migration(migrations.Migration):
+    dependencies = [{previous!r}]
+    operations = [migrations.RunSQL(
+        "ALTER TABLE public.api_salesproduct ALTER COLUMN name TYPE text",
+        "ALTER TABLE public.api_salesproduct ALTER COLUMN name TYPE varchar(120)",
+    )]
+''')
+            with patch.object(sys, 'path', [directory, *sys.path]), override_settings(MIGRATION_MODULES={'api': package.name}), patch.dict(os.environ, {'SHENOLL_MCP_HTTP_ENABLED': '1'}):
+                try:
+                    call_command('migrate_with_mcp', verbosity=0, stdout=StringIO())
+                    self.assertEqual(self.owner_query("SELECT data_type FROM information_schema.columns WHERE table_schema='shenoll_mcp' AND table_name='sales_products' AND column_name='name'"), [('text',)])
+                    self.assertIn(('api', migration_name), MigrationExecutor(connection).loader.applied_migrations)
+                finally:
+                    if ('api', migration_name) in MigrationExecutor(connection).loader.applied_migrations:
+                        migrate_with_mcp(lambda: call_command('migrate', *previous, interactive=False, verbosity=0, stdout=StringIO()))
+                    for module_name in tuple(sys.modules):
+                        if module_name == package.name or module_name.startswith(package.name + '.'):
+                            sys.modules.pop(module_name)
+        self.assertEqual(self.owner_query("SELECT data_type FROM information_schema.columns WHERE table_schema='shenoll_mcp' AND table_name='sales_products' AND column_name='name'"), [('character varying',)])
+
+    def test_deploy_sync_rolls_back_on_migration_or_view_error(self):
+        from django.db import connection, ProgrammingError
+        from sargon_erp.mcp_readonly.deploy import migrate_with_mcp
+
+        original = self.owner_query("SELECT 'shenoll_mcp.sales_products'::regclass::oid")
+
+        def failing_migration():
+            with connection.cursor() as cursor:
+                cursor.execute('ALTER TABLE public.api_salesproduct ADD COLUMN rollback_test integer')
+            raise RuntimeError('synthetic migration failure')
+
+        with self.assertRaises(RuntimeError):
+            migrate_with_mcp(failing_migration)
+        self.assertEqual(self.owner_query("SELECT 'shenoll_mcp.sales_products'::regclass::oid"), original)
+        self.assertEqual(self.owner_query("SELECT count(*) FROM information_schema.columns WHERE table_name='api_salesproduct' AND column_name='rollback_test'"), [(0,)])
+        product = DATASETS['sales_products']
+        with patch.dict(DATASETS, {'sales_products': replace(product, columns=product.columns + ' nonexistent_column')}):
+            with self.assertRaises(ProgrammingError):
+                migrate_with_mcp(lambda: None)
+        self.assertEqual(self.owner_query("SELECT 'shenoll_mcp.sales_products'::regclass::oid"), original)
+        self.assertEqual(self.owner_query("SELECT has_table_privilege('shenoll_mcp_reader','shenoll_mcp.sales_products','SELECT')"), [(True,)])
+
+    def test_deploy_sync_does_not_restore_disabled_admin_profile(self):
+        from sargon_erp.mcp_readonly.deploy import migrate_with_mcp
+
+        self.owner_query('REVOKE USAGE ON SCHEMA shenoll_mcp_admin FROM shenoll_mcp_admin_reader')
+        try:
+            self.assertEqual(migrate_with_mcp(lambda: None), ['operational'])
+            self.assertEqual(self.owner_query("SELECT has_table_privilege('shenoll_mcp_admin_reader','shenoll_mcp_admin.users','SELECT')"), [(False,)])
+            self.assertEqual(self.owner_query("SELECT has_table_privilege('shenoll_mcp_reader','shenoll_mcp.sales_products','SELECT')"), [(True,)])
+        finally:
+            self.owner_query(grants_sql('admin'))
+
+    def test_deploy_sync_rejects_partially_revoked_view_grants(self):
+        from django.core.management import CommandError
+        from sargon_erp.mcp_readonly.deploy import migrate_with_mcp
+
+        self.owner_query('REVOKE SELECT ON shenoll_mcp_admin.users FROM shenoll_mcp_admin_reader')
+        try:
+            with self.assertRaises(CommandError):
+                migrate_with_mcp(lambda: self.fail('Migration must not begin'))
+            self.assertEqual(self.owner_query("SELECT has_table_privilege('shenoll_mcp_admin_reader','shenoll_mcp_admin.users','SELECT')"), [(False,)])
+        finally:
+            self.owner_query('GRANT SELECT ON shenoll_mcp_admin.users TO shenoll_mcp_admin_reader')
+
+    def test_deploy_sync_rolls_back_if_migration_changes_profile_access(self):
+        from django.core.management import CommandError
+        from django.db import connection
+        from sargon_erp.mcp_readonly.deploy import migrate_with_mcp
+
+        def revoke_schema():
+            with connection.cursor() as cursor:
+                cursor.execute('REVOKE USAGE ON SCHEMA shenoll_mcp_admin FROM shenoll_mcp_admin_reader')
+
+        with self.assertRaises(CommandError):
+            migrate_with_mcp(revoke_schema)
+        self.assertEqual(self.owner_query("SELECT has_schema_privilege('shenoll_mcp_admin_reader','shenoll_mcp_admin','USAGE')"), [(True,)])
+        self.assertEqual(self.owner_query("SELECT has_table_privilege('shenoll_mcp_admin_reader','shenoll_mcp_admin.users','SELECT')"), [(True,)])
+
+    def test_deploy_sync_rejects_unmanaged_schema_objects(self):
+        from django.core.management import CommandError
+        from sargon_erp.mcp_readonly.deploy import migrate_with_mcp
+
+        self.owner_query('CREATE TABLE shenoll_mcp.unmanaged_test (id integer)')
+        try:
+            with self.assertRaises(CommandError):
+                migrate_with_mcp(lambda: self.fail('Migration must not begin'))
+            self.assertEqual(self.owner_query("SELECT to_regclass('shenoll_mcp.unmanaged_test')::text"), [('shenoll_mcp.unmanaged_test',)])
+        finally:
+            self.owner_query('DROP TABLE shenoll_mcp.unmanaged_test')
 
     async def test_every_view_through_mcp(self):
         for profile in ROLES:
@@ -282,6 +454,22 @@ class MCPPostgreSQLTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(result.is_error, result.content)
                 self.assertIn(value, [row[field] for row in result.structured_content['items']])
                 self.assertNotIn(PRIVATE_VALUE, result.model_dump_json())
+
+    async def test_login_journal_is_admin_only(self):
+        for profile in ('operational', 'admin'):
+            async with mcp_session(self.environment(profile)) as (session, _):
+                directory = await session.call_tool('list_datasets')
+                names = {entry['name'] for entry in directory.structured_content['datasets']}
+                self.assertEqual('login_journal' in names, profile == 'admin')
+                result = await session.call_tool('list_records', {'dataset': 'login_journal', **DAY})
+                self.assertEqual(result.is_error, profile == 'operational')
+                if profile == 'admin':
+                    entry = result.structured_content['items'][0]
+                    self.assertEqual((entry['username'], entry['full_name'], entry['ip_address'], entry['method']),
+                                     ('synthetic_operator', 'Синтетический сотрудник', '192.0.2.15', 'erp'))
+                    self.assertNotIn(PRIVATE_VALUE, result.model_dump_json())
+                    denied = await session.call_tool('list_records', {'dataset': 'login_journal'})
+                    self.assertTrue(denied.is_error)
 
     async def test_filter_by_related_ids_and_business_dates(self):
         async with mcp_session(self.environment('admin')) as (session, _):
@@ -590,6 +778,8 @@ class MCPPostgreSQLTests(unittest.IsolatedAsyncioTestCase):
                         await self.check_http_profile(session, 'operational', storage.tokens.access_token)
 
     async def test_oauth_discovery_pkce_profiles_refresh_revocation(self):
+        before = self.owner_query("SELECT count(*) FROM public.api_loginauditlog WHERE method='mcp' AND user_id=%s",
+                                  (self.oauth_admin,))[0][0]
         async with self.erp_http(oauth=True, SHENOLL_MCP_HTTP_OPERATIONAL_SHA256='', SHENOLL_MCP_HTTP_ADMIN_SHA256='') as (url, _):
             endpoint = url + '/mcp'
             async with httpx2.AsyncClient(trust_env=False) as client:
@@ -642,6 +832,9 @@ class MCPPostgreSQLTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(revoked.status_code, 200)
                     denied = await client.post(endpoint, headers={'Authorization': 'Bearer ' + new_tokens['access_token']}, json={})
                     self.assertEqual(denied.status_code, 401)
+        after = self.owner_query("SELECT count(*) FROM public.api_loginauditlog WHERE method='mcp' AND user_id=%s",
+                                 (self.oauth_admin,))[0][0]
+        self.assertEqual(after, before + 1)
 
     async def test_oauth_is_disabled_without_opt_in(self):
         async with self.erp_http() as (url, _), httpx2.AsyncClient(trust_env=False) as client:
