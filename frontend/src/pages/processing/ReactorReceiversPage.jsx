@@ -19,7 +19,7 @@ export function ReactorReceiversPage({ onLogout, token, user }) {
   const [decision, setDecision] = useState(null)
   const [busy, setBusy] = useState(false)
   const [decisionError, setDecisionError] = useState('')
-  const [saved, setSaved] = useState(null)
+  const [saved, setSaved] = useState(false)
   const canRecord = user?.is_admin || user?.access?.[receiverModule]?.includes('create')
   const reactor = !reactorId || String(data?.reactor?.id) === reactorId ? data?.reactor : null
   const selectedReactorId = reactorId || String(reactor?.id ?? '')
@@ -47,8 +47,8 @@ export function ReactorReceiversPage({ onLogout, token, user }) {
     setBusy(true)
     setDecisionError('')
     try {
-      const result = await apiRequest(receiverApi, token, { method: 'POST', body: JSON.stringify(decision) })
-      if (decision.action === 'open') setSaved(result)
+      await apiRequest(receiverApi, token, { method: 'POST', body: JSON.stringify(decision) })
+      if (decision.action === 'open') setSaved(true)
       setDecision(null)
     } catch (failure) {
       setDecisionError(failure.message)
@@ -124,10 +124,7 @@ export function ReactorReceiversPage({ onLogout, token, user }) {
           </div>
         </form>
       </Modal>}
-      {saved && <RecyclingSuccessModal onClose={() => setSaved(null)} user={user}>
-        <strong>{t(saved.reactor_name)} · {t`Ресивер №${saved.number}`}</strong>
-        <span>{t('Открыт')} · {formatDateTime(saved.opened_at, true)}</span>
-      </RecyclingSuccessModal>}
+      {saved && <RecyclingSuccessModal onClose={() => setSaved(false)} user={user} />}
     </DashboardShell>
   )
 }

@@ -3,7 +3,7 @@ import { t } from '../../i18n/core'
 
 const focusable = 'button:not(:disabled), a[href], input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]'
 
-export function Modal({ children, title, onClose, className, manageFocus = false }) {
+export function Modal({ children, title, onClose, className, manageFocus = false, showCloseButton = true }) {
   const cardRef = useRef(null)
 
   useEffect(() => {
@@ -49,9 +49,9 @@ export function Modal({ children, title, onClose, className, manageFocus = false
       >
         <div className="modal-header">
           <h3 id="modal-title">{title}</h3>
-          <button className="modal-close" type="button" aria-label={t('Закрыть окно')} disabled={manageFocus && !onClose} onClick={onClose}>
+          {showCloseButton && <button className="modal-close" type="button" aria-label={t('Закрыть окно')} disabled={manageFocus && !onClose} onClick={onClose}>
             ×
-          </button>
+          </button>}
         </div>
         {children}
       </div>

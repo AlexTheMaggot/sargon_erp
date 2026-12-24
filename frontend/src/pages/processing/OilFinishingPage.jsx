@@ -1,13 +1,13 @@
 import { useRef, useState } from 'react'
 import { DashboardShell } from '../../components/Layout/DashboardShell'
 import { Modal } from '../../components/Modal/Modal'
+import { RecyclingSuccessModal } from '../../components/Production/RecyclingSuccessModal'
 import { oilFinishingForms } from '../../constants/oilFinishing'
 import { emptyOilFinishingForm } from '../../constants/forms'
 import { useOilFinishing } from '../../hooks/useOilFinishing'
 import { formatNumber, t } from '../../i18n/core'
 import { createIdempotencyKey } from './processingFormat'
 import { reconcileProcessingSelections, resolveAvailableId } from './processingSelection'
-import { ProcessingMovementSuccess } from './ProcessingPages'
 import './OilFinishingPage.css'
 
 function volume(value) {
@@ -18,7 +18,7 @@ export function OilFinishingPage({ onLogout, step, token, user }) {
   const config = oilFinishingForms[step]
   const { fromExpander, fieldPrompts, viaFilter } = config
   const [form, setForm] = useState(emptyOilFinishingForm)
-  const [success, setSuccess] = useState(null)
+  const [success, setSuccess] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [chooseProduct, setChooseProduct] = useState(false)
   const pending = useRef(false)
@@ -50,7 +50,7 @@ export function OilFinishingPage({ onLogout, step, token, user }) {
 
   function updateForm(field, value) {
     requestKey.current = null
-    setSuccess(null)
+    setSuccess(false)
     setForm((current) => ({ ...current, [field]: value }))
   }
 
@@ -76,7 +76,7 @@ export function OilFinishingPage({ onLogout, step, token, user }) {
       if (requestKey.current?.signature !== signature) requestKey.current = { signature, key: createIdempotencyKey() }
       const result = await submit({ ...payload, idempotency_key: requestKey.current.key })
       if (result) {
-        setSuccess(result)
+        setSuccess(true)
         setForm(emptyOilFinishingForm)
         requestKey.current = null
       }
@@ -132,7 +132,7 @@ export function OilFinishingPage({ onLogout, step, token, user }) {
         </article>
       </aside>
     </section>}
-    <ProcessingMovementSuccess movement={success} onClose={() => setSuccess(null)} user={user} />
+    {success && <RecyclingSuccessModal onClose={() => setSuccess(false)} user={user} />}
     {chooseProduct && <Modal title={t('Выберите продукт исходного миксера.')} onClose={() => setChooseProduct(false)}>
       <p>{t('В учёте миксер пуст. Укажите, какой продукт фактически переливаете.')}</p>
       <div className="form-actions">

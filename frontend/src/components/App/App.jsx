@@ -138,7 +138,7 @@ function LoginPage({ onLogin }) {
             {isLoading ? t('Входим...') : t('Войти')}
           </button>
         </form>
-        <p className="auth-version">v0.3.0</p>
+        <p className="auth-version">v0.3.1</p>
       </section>
     </main>
   )

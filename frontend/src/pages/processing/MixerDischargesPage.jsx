@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { apiRequest } from '../../api/client'
 import { DashboardShell } from '../../components/Layout/DashboardShell'
 import { RecyclingSuccessModal } from '../../components/Production/RecyclingSuccessModal'
-import { formatNumber, t } from '../../i18n/core'
-import { createIdempotencyKey, formatDateTime } from './processingFormat'
+import { t } from '../../i18n/core'
+import { createIdempotencyKey } from './processingFormat'
 import { resolveAvailableId } from './processingSelection'
 import './OilFinishingPage.css'
 
@@ -15,7 +15,7 @@ export function MixerDischargesPage({ config, onLogout, token, user }) {
   const [quantity, setQuantity] = useState('')
   const [error, setError] = useState('')
   const [referenceError, setReferenceError] = useState('')
-  const [saved, setSaved] = useState(null)
+  const [saved, setSaved] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const pending = useRef(false)
   const requestKey = useRef(null)
@@ -38,7 +38,7 @@ export function MixerDischargesPage({ config, onLogout, token, user }) {
   function clearFeedback() {
     requestKey.current = null
     setError('')
-    setSaved(null)
+    setSaved(false)
   }
 
   function switchType(nextType) {
@@ -56,13 +56,13 @@ export function MixerDischargesPage({ config, onLogout, token, user }) {
     setError('')
     requestKey.current ||= createIdempotencyKey()
     try {
-      const result = await apiRequest(endpoint, token, {
+      await apiRequest(endpoint, token, {
         method: 'POST',
         body: JSON.stringify({
           mixer_id: Number(mixerId), discharge_type: type, quantity, idempotency_key: requestKey.current,
         }),
       })
-      setSaved(result)
+      setSaved(true)
       setQuantity('')
       requestKey.current = null
     } catch (failure) {
@@ -115,11 +115,7 @@ export function MixerDischargesPage({ config, onLogout, token, user }) {
           </form>}
         </article>
       </section>
-      {saved && <RecyclingSuccessModal title={t('Выгрузка записана')} user={user} onClose={() => setSaved(null)}>
-        <span>{t(saved.mixer_name)} · {t(config.types[saved.discharge_type].label)}</span>
-        <strong>{formatNumber(saved.quantity, { maximumFractionDigits: 3 })} {t(saved.quantity_unit)}</strong>
-        <small>{formatDateTime(saved.created_at)}</small>
-      </RecyclingSuccessModal>}
+      {saved && <RecyclingSuccessModal user={user} onClose={() => setSaved(false)} />}
     </DashboardShell>
   )
 }

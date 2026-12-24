@@ -270,17 +270,6 @@ export function NigrolTanksPage(props) {
   return <ContainerPage {...props} kind="nigrol_tank" />
 }
 
-export function ProcessingMovementSuccess({ movement, onClose, user }) {
-  if (!movement) return null
-  return <RecyclingSuccessModal title={t('Движение выполнено')} user={user} onClose={onClose}>
-    <strong>{movement.movement_number}</strong>
-    <span>{t(movement.source)} → {t(movement.destination)}</span>
-    {movement.product_name && <span>{t(movement.product_name)}</span>}
-    <strong>{formatVolume(movement.volume_liters)}</strong>
-    <small>{formatDateTime(movement.moved_at)}</small>
-  </RecyclingSuccessModal>
-}
-
 export function BoilerLoadingPage({ onLogout, token, user }) {
   const { boilers, createTankToBoilerMovement, error, receivingTanks, referenceLoaded } = useProcessingCrud(token, { containerKinds: ['receiving_tank', 'preheating_boiler'] })
   const [form, setForm] = useState(() => ({
@@ -290,7 +279,7 @@ export function BoilerLoadingPage({ onLogout, token, user }) {
     idempotency_key: createIdempotencyKey(),
   }))
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [createdMovement, setCreatedMovement] = useState(null)
+  const [success, setSuccess] = useState(false)
   const availableTanks = receivingTanks.filter((tank) => tank.is_active)
   const availableBoilers = boilers.filter((boiler) => boiler.is_active)
   const nextForm = referenceLoaded ? reconcileProcessingSelections(form, {
@@ -312,13 +301,13 @@ export function BoilerLoadingPage({ onLogout, token, user }) {
     }
 
     setIsSubmitting(true)
-    setCreatedMovement(null)
+    setSuccess(false)
     const request = { ...form, idempotency_key: form.idempotency_key || createIdempotencyKey() }
     if (!form.idempotency_key) setForm(request)
     const movement = await createTankToBoilerMovement(request)
     setIsSubmitting(false)
     if (movement?.id) {
-      setCreatedMovement(movement)
+      setSuccess(true)
       setForm((current) => ({
         ...current,
         volume_liters: '',
@@ -391,7 +380,7 @@ export function BoilerLoadingPage({ onLogout, token, user }) {
                 className="secondary-button"
                 type="button"
                 onClick={() => {
-                  setCreatedMovement(null)
+                  setSuccess(false)
                   setForm({
                     source_tank_id: '',
                     destination_boiler_id: '',
@@ -427,7 +416,7 @@ export function BoilerLoadingPage({ onLogout, token, user }) {
 
         </aside>
       </section>
-      <ProcessingMovementSuccess movement={createdMovement} onClose={() => setCreatedMovement(null)} user={user} />
+      {success && <RecyclingSuccessModal onClose={() => setSuccess(false)} user={user} />}
     </DashboardShell>
   )
 }
@@ -441,7 +430,7 @@ export function WorkshopLoadingPage({ onLogout, token, user }) {
     idempotency_key: createIdempotencyKey(),
   }))
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [createdMovement, setCreatedMovement] = useState(null)
+  const [success, setSuccess] = useState(false)
   const canCreate = Boolean(user?.is_admin || user?.access?.['workshop-loading']?.includes('create'))
   const availableBoilers = boilers.filter((boiler) => boiler.is_active)
   const availableWorkshops = processingWorkshops.filter((workshop) => workshop.is_active && workshop.can_receive)
@@ -463,13 +452,13 @@ export function WorkshopLoadingPage({ onLogout, token, user }) {
     }
 
     setIsSubmitting(true)
-    setCreatedMovement(null)
+    setSuccess(false)
     const request = { ...form, idempotency_key: form.idempotency_key || createIdempotencyKey() }
     if (!form.idempotency_key) setForm(request)
     const movement = await createWorkshopLoading(request)
     setIsSubmitting(false)
     if (movement?.id) {
-      setCreatedMovement(movement)
+      setSuccess(true)
       setForm((current) => ({
         ...current,
         volume_liters: '',
@@ -542,7 +531,7 @@ export function WorkshopLoadingPage({ onLogout, token, user }) {
                 className="secondary-button"
                 type="button"
                 onClick={() => {
-                  setCreatedMovement(null)
+                  setSuccess(false)
                   setForm({
                     source_boiler_id: '',
                     destination_workshop_id: '',
@@ -578,7 +567,7 @@ export function WorkshopLoadingPage({ onLogout, token, user }) {
 
         </aside>
       </section>
-      <ProcessingMovementSuccess movement={createdMovement} onClose={() => setCreatedMovement(null)} user={user} />
+      {success && <RecyclingSuccessModal onClose={() => setSuccess(false)} user={user} />}
     </DashboardShell>
   )
 }
@@ -602,7 +591,7 @@ export function WorkshopTankLoadingPage({ config, onLogout, token, user }) {
     idempotency_key: createIdempotencyKey(),
   }))
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [createdMovement, setCreatedMovement] = useState(null)
+  const [success, setSuccess] = useState(false)
   const sources = config.receiver ? receiverRuns : processingWorkshops.filter((workshop) => workshop.is_active)
   const sourceName = (source) => config.receiver ? formatReceiver(source) : t(source.name)
   const availableTanks = tanks.filter((tank) => tank.is_active)
@@ -624,13 +613,13 @@ export function WorkshopTankLoadingPage({ config, onLogout, token, user }) {
     }
 
     setIsSubmitting(true)
-    setCreatedMovement(null)
+    setSuccess(false)
     const request = { ...form, idempotency_key: form.idempotency_key || createIdempotencyKey() }
     if (!form.idempotency_key) setForm(request)
     const movement = await createWorkshopTankLoading(config.endpoint, request)
     setIsSubmitting(false)
     if (movement?.id) {
-      setCreatedMovement(movement)
+      setSuccess(true)
       setForm((current) => ({
         ...current,
         volume_liters: '',
@@ -701,7 +690,7 @@ export function WorkshopTankLoadingPage({ config, onLogout, token, user }) {
                 className="secondary-button"
                 type="button"
                 onClick={() => {
-                  setCreatedMovement(null)
+                  setSuccess(false)
                   setForm({
                     [sourceField]: '',
                     destination_tank_id: '',
@@ -736,7 +725,7 @@ export function WorkshopTankLoadingPage({ config, onLogout, token, user }) {
 
         </aside>
       </section>
-      <ProcessingMovementSuccess movement={createdMovement} onClose={() => setCreatedMovement(null)} user={user} />
+      {success && <RecyclingSuccessModal onClose={() => setSuccess(false)} user={user} />}
     </DashboardShell>
   )
 }

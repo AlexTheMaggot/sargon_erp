@@ -30,7 +30,7 @@ export function ProductionLoadingPage({ onLogout, onTargetChange, target, token,
   const { warehouses, materials, production_balances, mixers = [], reagent_source: reagentSource, documents, error, isSubmitting, submit, cancel } = useProductionLoading(token, target, 'loadings', { includeHistory: !equipmentMode })
   const title = t(chemicalMode ? chemicalMixerReagents.title : config.title)
   const [form, setForm] = useState(newForm)
-  const [success, setSuccess] = useState('')
+  const [success, setSuccess] = useState(false)
   const [cancelTarget, setCancelTarget] = useState(null)
   const requestKey = useRef(null)
   const submitting = useRef(false)
@@ -49,6 +49,12 @@ export function ProductionLoadingPage({ onLogout, onTargetChange, target, token,
     ...document.lines.map((line) => line.item.name),
   ].join(' '))
 
+  function selectMixer(event) {
+    const mixerId = event.target.value
+    requestKey.current = null
+    setForm((current) => ({ ...current, mixer_id: mixerId }))
+  }
+
   function updateLine(index, field, value) {
     if (equipmentMode) requestKey.current = null
     setForm((current) => ({ ...current, lines: current.lines.map((line, position) => position === index ? { ...line, [field]: value } : line) }))
@@ -59,7 +65,7 @@ export function ProductionLoadingPage({ onLogout, onTargetChange, target, token,
     if (!canCreate || submitting.current || (equipmentMode && !reagentReady)) return
     requestKey.current ||= globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`
     submitting.current = true
-    setSuccess('')
+    setSuccess(false)
     try {
       const result = await submit(equipmentMode ? {
         source_warehouse_id: reagentSource.warehouse_id, mixer_id: activeMixer.id, idempotency_key: requestKey.current,
@@ -71,7 +77,7 @@ export function ProductionLoadingPage({ onLogout, onTargetChange, target, token,
       if (result) {
         setForm(equipmentMode ? { ...newForm(), mixer_id: String(activeMixer.id) } : newForm())
         requestKey.current = null
-        setSuccess('Материалы переданы в производство. Складские остатки обновлены.')
+        setSuccess(true)
       }
     } finally {
       submitting.current = false
@@ -89,9 +95,9 @@ export function ProductionLoadingPage({ onLogout, onTargetChange, target, token,
         {chemicalMixerReagents.targets.map((option) => <button key={option} className={option === target ? '' : 'secondary-button'} aria-pressed={option === target} disabled={isSubmitting} type="button" onClick={() => onTargetChange(option)}>{t(productionLoadingConfig[option].reagent)}</button>)}
       </div></div>}
       {error && <p className="access-error" role="alert">{t(error)}</p>}
-      {success && (equipmentMode ? <RecyclingSuccessModal user={user} onClose={() => setSuccess('')}>
-        <span>{t(success)}</span>
-      </RecyclingSuccessModal> : <p className="production-loading-success" role="status">{t(success)}</p>)}
+      {success && (equipmentMode
+        ? <RecyclingSuccessModal user={user} onClose={() => setSuccess(false)} />
+        : <p className="production-loading-success" role="status">{t('Материалы переданы в производство. Складские остатки обновлены.')}</p>)}
       {canCreate && <section className="access-grid"><article className="access-card">
         <h3>{t(chemicalMode ? config.title : 'Новая загрузка')}</h3>
         {equipmentMode && reagentSource === null && <p className="empty-state">{t('Настройте одну активную позицию и один постоянный склад для реагента.')}</p>}
@@ -100,12 +106,13 @@ export function ProductionLoadingPage({ onLogout, onTargetChange, target, token,
         <form className="crud-form" onSubmit={handleSubmit}>
           <fieldset className="production-loading-fields" disabled={isSubmitting || (equipmentMode ? !reagentSource || !mixers.length : !warehouses.length)}>
             {equipmentMode ? <>
-              {mixers.length > 1 && <div className="unit-radio-group reagent-mixer-options" role="group" aria-label={t(bentoniteMode ? 'Песочный миксер' : 'Химический миксер')}>
+              {bentoniteMode && <select aria-label={t('Песочный миксер')} required value={mixerId} onChange={selectMixer}>
+                <option value="">{t('Выберите песочный миксер')}</option>
+                {mixers.map((mixer) => <option key={mixer.id} value={mixer.id}>{t(mixer.name)}</option>)}
+              </select>}
+              {chemicalMode && mixers.length > 1 && <div className="unit-radio-group reagent-mixer-options" role="group" aria-label={t('Химический миксер')}>
                 {mixers.map((mixer) => <label className={activeMixer?.id === mixer.id ? 'active' : undefined} key={mixer.id}>
-                  <input type="radio" name="reagent-mixer" value={mixer.id} checked={activeMixer?.id === mixer.id} onChange={(event) => {
-                    requestKey.current = null
-                    setForm((current) => ({ ...current, mixer_id: event.target.value }))
-                  }} />
+                  <input type="radio" name="reagent-mixer" value={mixer.id} checked={activeMixer?.id === mixer.id} onChange={selectMixer} />
                   {t(mixer.name)}
                 </label>)}
               </div>}
@@ -155,7 +162,7 @@ export function ProductionLoadingPage({ onLogout, onTargetChange, target, token,
             </label></>}
             <div className="form-actions">
               <button disabled={equipmentMode && !reagentReady} type="submit">{isSubmitting ? t('Проведение…') : t(equipmentMode ? 'Записать загрузку' : 'Передать в производство')}</button>
-              <button className="secondary-button" type="button" onClick={() => { setForm(newForm()); requestKey.current = null; setSuccess('') }}>{t('Очистить форму')}</button>
+              <button className="secondary-button" type="button" onClick={() => { setForm(newForm()); requestKey.current = null; setSuccess(false) }}>{t('Очистить форму')}</button>
             </div>
           </fieldset>
         </form>
